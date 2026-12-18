@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ConnectPage } from "./components/ConnectPage";
+import { BrandDeco, ConnectPage } from "./components/ConnectPage";
 import { Overview } from "./components/Overview";
 import { PatientList } from "./components/PatientList";
 import { SchemaCheck } from "./components/SchemaCheck";
@@ -114,10 +114,11 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
 
   return (
     <>
-      <header className="topbar">
-        <div className="logo">+</div>
+      <header className="topbar brand">
+        <BrandDeco />
+        <div className="logo-tile"><img src="./dsk-logo.png" alt="" /></div>
         <div>
-          <h1>รายงานห้องฉุกเฉิน (ER)</h1>
+          <h1>รายงาน<span className="hl">ห้องฉุกเฉิน (ER)</span></h1>
           <div className="sub">{info.hospitalName || `รหัสหน่วยบริการ ${info.hospitalCode}`}</div>
         </div>
         <span className={`pill ${info.mode === "demo" ? "demo" : ""}`}>
@@ -127,7 +128,7 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
         <div className="spacer" />
         <div className="who">
           <div>{info.userName}</div>
-          <div style={{ opacity: 0.8 }}>{info.hospitalCode}{info.version !== "-" ? ` · HOSxP ${info.version}` : ""}</div>
+          <div className="meta">{info.hospitalCode}{info.version !== "-" ? ` · HOSxP ${info.version}` : ""}</div>
         </div>
         <button className="btn ghost sm no-print" onClick={() => window.print()}>🖨 พิมพ์</button>
         <button className="btn ghost sm no-print" onClick={onLogout}>ออกจากระบบ</button>
@@ -139,7 +140,7 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
           <div className="muted small">ช่วงวันที่ {rangeText} · พิมพ์เมื่อ {new Date().toLocaleString("th-TH")}</div>
         </div>
 
-        <div className="toolbar">
+        <div className="toolbar glass">
           <div className="group" role="group" aria-label="ช่วงวันที่">
             {(Object.keys(PRESET_LABEL) as Exclude<Preset, "custom">[]).map((p) => (
               <button key={p} className="seg" aria-pressed={preset === p} onClick={() => choose(p)}>
@@ -167,7 +168,7 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
           <span className="range-label">{rangeText}</span>
         </div>
 
-        <div className="tabs no-print" role="tablist">
+        <div className="tabs glass no-print" role="tablist">
           <button className="tab" role="tab" aria-selected={tab === "overview"} onClick={() => setTab("overview")}>ภาพรวม</button>
           <button className="tab" role="tab" aria-selected={tab === "list"} onClick={() => setTab("list")}>
             รายชื่อผู้ป่วย{data ? ` (${fmt(data.visits.length)})` : ""}
@@ -207,8 +208,8 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
         ) : null}
 
         {loadedAt && (
-          <p className="muted small" style={{ textAlign: "right" }}>
-            ข้อมูล ณ {loadedAt.toLocaleTimeString("th-TH")} น. · แหล่งข้อมูล: HOSxP (er_regist, ovst)
+          <p className="footer-note">
+            ข้อมูล ณ {loadedAt.toLocaleTimeString("th-TH")} น. · แหล่งข้อมูล: HOSxP (er_regist, ovst) · © 2569 โรงพยาบาลดอยสะเก็ด
           </p>
         )}
       </main>

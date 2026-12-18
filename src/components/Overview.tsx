@@ -10,7 +10,7 @@ export function Overview({ s }: { s: ErSummary }) {
   return (
     <>
       <div className="grid kpis">
-        <Kpi label="ผู้ป่วย ER ทั้งหมด" value={fmt(s.total)} foot={`${fmt(s.uniquePatients)} คน (HN ไม่ซ้ำ)`} />
+        <Kpi hero label="ผู้ป่วย ER ทั้งหมด" value={fmt(s.total)} foot={`${fmt(s.uniquePatients)} คน (HN ไม่ซ้ำ)`} />
         <Kpi label="เฉลี่ยต่อวัน" value={s.avgPerDay.toFixed(1)} foot={`${fmt(s.days)} วัน`} />
         <Kpi label="Admit" value={fmt(s.admitted)} foot={`${pct(s.admitted, s.total)} ของผู้ป่วย ER`} />
         <Kpi label="ส่งต่อ (Refer out)" value={fmt(s.referred)} foot={`${pct(s.referred, s.total)} ของผู้ป่วย ER`} />
@@ -128,9 +128,9 @@ export function Overview({ s }: { s: ErSummary }) {
   );
 }
 
-function Kpi(p: { label: string; value: string; foot?: string }) {
+function Kpi(p: { label: string; value: string; foot?: string; hero?: boolean }) {
   return (
-    <div className="card kpi">
+    <div className={`card kpi ${p.hero ? "hero brand" : ""}`}>
       <div className="label">{p.label}</div>
       <div className="value">{p.value}</div>
       {p.foot && <div className="foot">{p.foot}</div>}
