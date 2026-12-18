@@ -1,0 +1,116 @@
+import { eachDate } from "../lib/report";
+import type { DateRange, ErVisit } from "../lib/types";
+
+/**
+ * ข้อมูลจำลองสำหรับโหมดสาธิต (?demo=1) เท่านั้น — ไม่ใช่ข้อมูลผู้ป่วยจริง
+ * ใช้ pseudo-random แบบกำหนด seed ตามวันที่ เพื่อให้ผลเหมือนเดิมทุกครั้ง
+ */
+function rng(seed: number) {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return ((s >>> 0) % 100000) / 100000;
+  };
+}
+
+function pick<T>(r: () => number, items: [T, number][]): T {
+  const total = items.reduce((s, [, w]) => s + w, 0);
+  let x = r() * total;
+  for (const [v, w] of items) {
+    x -= w;
+    if (x <= 0) return v;
+  }
+  return items[items.length - 1][0];
+}
+
+const TRIAGE: [[string, string], number][] = [
+  [["1", "Resuscitation"], 2],
+  [["2", "Emergency"], 12],
+  [["3", "Urgency"], 30],
+  [["4", "Semi-urgency"], 33],
+  [["5", "Non-urgency"], 23],
+];
+const ETYPE: [[string, string], number][] = [
+  [["1", "อุบัติเหตุ"], 28],
+  [["2", "ฉุกเฉิน"], 47],
+  [["3", "ไม่ฉุกเฉิน"], 25],
+];
+const DCH: [[string, string], number][] = [
+  [["1", "กลับบ้าน"], 74],
+  [["2", "Admit"], 15],
+  [["3", "ส่งต่อ"], 5],
+  [["4", "สังเกตอาการ"], 4],
+  [["5", "เสียชีวิต"], 1],
+  [["6", "ปฏิเสธการรักษา"], 1],
+];
+const PTTYPE: [[string, string], number][] = [
+  [["UC", "บัตรทอง (UCS)"], 62],
+  [["SS", "ประกันสังคม"], 14],
+  [["OF", "ข้าราชการ"], 11],
+  [["LG", "อปท."], 4],
+  [["PA", "พ.ร.บ.ผู้ประสบภัยจากรถ"], 6],
+  [["CA", "ชำระเงินเอง"], 3],
+];
+const DX: [[string, string], number][] = [
+  [["R10.4", "Other and unspecified abdominal pain"], 9],
+  [["J06.9", "Acute upper respiratory infection, unspecified"], 8],
+  [["A09.9", "Gastroenteritis and colitis of unspecified origin"], 8],
+  [["R50.9", "Fever, unspecified"], 7],
+  [["S01.8", "Open wound of other parts of head"], 6],
+  [["I10", "Essential (primary) hypertension"], 5],
+  [["J45.9", "Asthma, unspecified"], 4],
+  [["R51", "Headache"], 4],
+  [["S61.9", "Open wound of wrist and hand"], 4],
+  [["T78.4", "Allergy, unspecified"], 3],
+  [["I21.9", "Acute myocardial infarction, unspecified"], 1],
+  [["E11.9", "Type 2 diabetes mellitus without complications"], 3],
+  [["N39.0", "Urinary tract infection, site not specified"], 3],
+];
+// การมาถึงตามชั่วโมง: น้อยตอนดึก มากช่วงเย็น
+const HOUR_W = [3, 2, 2, 1, 1, 2, 3, 4, 5, 6, 6, 5, 5, 5, 5, 6, 7, 9, 10, 10, 9, 7, 5, 4];
+
+export function generateDemoVisits(range: DateRange): ErVisit[] {
+  const out: ErVisit[] = [];
+  let seq = 0;
+  for (const date of eachDate(range.from, range.to)) {
+    const r = rng(Number(date.replace(/-/g, "")));
+    const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+    const n = Math.round(38 + r() * 18 + (dow === 0 || dow === 6 ? 10 : 0));
+    for (let i = 0; i < n; i++) {
+      seq++;
+      const hour = pick(r, HOUR_W.map((w, h) => [h, w] as [number, number]));
+      const [tl, tn] = pick(r, TRIAGE);
+      const [et, etn] = pick(r, ETYPE);
+      const [dc, dcn] = pick(r, tl === "1" ? [[["2", "Admit"], 6], [["3", "ส่งต่อ"], 3], [["5", "เสียชีวิต"], 1]] : DCH);
+      const [pt, ptn] = pick(r, et === "1" ? [...PTTYPE, [["PA", "พ.ร.บ.ผู้ประสบภัยจากรถ"], 30]] : PTTYPE);
+      const [dx, dxn] = pick(r, DX);
+      const ymd = date.replace(/-/g, "").slice(2);
+      out.push({
+        vn: `${ymd}${String(hour).padStart(2, "0")}${String(seq).padStart(5, "0")}`,
+        hn: String(100000 + Math.floor(r() * 90000)).padStart(9, "0"),
+        vstdate: date,
+        vsttime: `${String(hour).padStart(2, "0")}:${String(Math.floor(r() * 60)).padStart(2, "0")}:00`,
+        fname: "ผู้ป่วย",
+        lname: `ทดลอง ${seq}`,
+        sex: r() < 0.52 ? "1" : "2",
+        age_y: Math.floor(Math.pow(r(), 1.25) * 92),
+        pttype: pt,
+        pttype_name: ptn,
+        emergency_type: et,
+        emergency_type_name: etn,
+        triage_level: r() < 0.03 ? null : tl,
+        triage_name: tn,
+        er_pt_type_name: null,
+        dch_type: dc,
+        dch_type_name: dcn,
+        pdx: dx,
+        pdx_name: dxn,
+        an: dc === "2" ? `${ymd}${String(seq).padStart(4, "0")}` : null,
+        refer_out: dc === "3" ? 1 : 0,
+      });
+    }
+  }
+  return out;
+}
