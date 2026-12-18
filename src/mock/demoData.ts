@@ -71,7 +71,7 @@ const DX: [[string, string], number][] = [
 // การมาถึงตามชั่วโมง: น้อยตอนดึก มากช่วงเย็น
 const HOUR_W = [3, 2, 2, 1, 1, 2, 3, 4, 5, 6, 6, 5, 5, 5, 5, 6, 7, 9, 10, 10, 9, 7, 5, 4];
 
-export function generateDemoVisits(range: DateRange): ErVisit[] {
+export function generateDemoVisits(range: DateRange, now = new Date()): ErVisit[] {
   const out: ErVisit[] = [];
   let seq = 0;
   for (const date of eachDate(range.from, range.to)) {
@@ -86,12 +86,18 @@ export function generateDemoVisits(range: DateRange): ErVisit[] {
       const [dc, dcn] = pick(r, tl === "1" ? [[["2", "Admit"], 6], [["3", "ส่งต่อ"], 3], [["5", "เสียชีวิต"], 1]] : DCH);
       const [pt, ptn] = pick(r, et === "1" ? [...PTTYPE, [["PA", "พ.ร.บ.ผู้ประสบภัยจากรถ"], 30]] : PTTYPE);
       const [dx, dxn] = pick(r, DX);
+      const minute = Math.floor(r() * 60);
+      const [yy, mm, dd] = date.split("-").map(Number);
+      const at = new Date(yy, mm - 1, dd, hour, minute);
+      if (at > now) continue; // ไม่สร้างผู้ป่วยในอนาคต
+      // ผู้ป่วยที่มาภายใน 3 ชั่วโมงล่าสุดส่วนใหญ่ยังไม่บันทึกการจำหน่าย
+      const pending = now.getTime() - at.getTime() < 3 * 3600_000 && r() < 0.7;
       const ymd = date.replace(/-/g, "").slice(2);
       out.push({
         vn: `${ymd}${String(hour).padStart(2, "0")}${String(seq).padStart(5, "0")}`,
         hn: String(100000 + Math.floor(r() * 90000)).padStart(9, "0"),
         vstdate: date,
-        vsttime: `${String(hour).padStart(2, "0")}:${String(Math.floor(r() * 60)).padStart(2, "0")}:00`,
+        vsttime: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00`,
         fname: "ผู้ป่วย",
         lname: `ทดลอง ${seq}`,
         sex: r() < 0.52 ? "1" : "2",
@@ -103,12 +109,12 @@ export function generateDemoVisits(range: DateRange): ErVisit[] {
         triage_level: r() < 0.03 ? null : tl,
         triage_name: tn,
         er_pt_type_name: null,
-        dch_type: dc,
-        dch_type_name: dcn,
+        dch_type: pending ? null : dc,
+        dch_type_name: pending ? null : dcn,
         pdx: dx,
         pdx_name: dxn,
-        an: dc === "2" ? `${ymd}${String(seq).padStart(4, "0")}` : null,
-        refer_out: dc === "3" ? 1 : 0,
+        an: !pending && dc === "2" ? `${ymd}${String(seq).padStart(4, "0")}` : null,
+        refer_out: !pending && dc === "3" ? 1 : 0,
       });
     }
   }
