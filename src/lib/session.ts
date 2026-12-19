@@ -27,8 +27,13 @@ export function sessionIdFromUrl(search: string): string | null {
 
 function readCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
-  const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
-  return m ? decodeURIComponent(m[1]) : null;
+  try {
+    const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+    return m ? decodeURIComponent(m[1]) : null;
+  } catch {
+    // เปิดในกรอบ sandbox ที่ไม่อนุญาต cookie
+    return null;
+  }
 }
 
 /** ลำดับ: URL → sessionStorage → cookie */
