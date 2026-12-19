@@ -5,8 +5,19 @@ import {
   encodeNotifyCfg,
   flexMessage,
   HosxpNotifyStore,
+  MOPH_ALERT_URL,
   MOPH_NOTIFY_URL,
+  alertExtras,
+  buildOutgoing,
+  maskCid,
+  parseCids,
+  readMophResponse,
+  relayUrl,
   sendNotify,
+  validCid,
+  EMPTY_KEYS,
+  type DirectKeys,
+  type Outgoing,
   shiftCode,
   textMessage,
   DEFAULT_NOTIFY,
@@ -81,18 +92,27 @@ describe("messages", () => {
   });
 });
 
+
 describe("config encoding", () => {
-  it("round-trips", () => {
-    const c: NotifyConfig = { mode: "relay", url: "https://x.workers.dev", token: "t", format: "text", auto: true, delayMin: 20 };
+  it("round-trips with channels", () => {
+    const c: NotifyConfig = {
+      mode: "relay", url: "https://x.workers.dev", token: "t", format: "text", auto: true, delayMin: 20,
+      channels: { notify: true, alert: true },
+    };
+    expect(encodeNotifyCfg(c)).toBe("2|relay|text|1|20|na");
     expect(decodeNotifyCfg(encodeNotifyCfg(c), c.url, c.token)).toEqual(c);
+    expect(decodeNotifyCfg(encodeNotifyCfg({ ...c, channels: { notify: false, alert: true } })).channels).toEqual({ notify: false, alert: true });
     expect(decodeNotifyCfg("")).toEqual(DEFAULT_NOTIFY);
+  });
+  it("reads the v1 format (before MOPH Alert) as Notify only", () => {
+    expect(decodeNotifyCfg("1|relay|flex|1|15").channels).toEqual({ notify: true, alert: false });
   });
   it("stores in sys_var and verifies", async () => {
     const mem = new Map<string, string>();
     const store = new HosxpNotifyStore({ get: async (n) => mem.get(n) ?? "", set: async (n, v) => void mem.set(n, v) });
     const c: NotifyConfig = { ...DEFAULT_NOTIFY, mode: "relay", url: "https://r.example", token: "abc" };
     await store.save(c);
-    expect(mem.get("ERRPT_NTF_CFG")).toBe("1|relay|flex|0|15");
+    expect(mem.get("ERRPT_NTF_CFG")).toBe("2|relay|flex|0|15|n");
     expect(await store.load()).toEqual(c);
   });
 });
@@ -106,42 +126,114 @@ describe("dueShift", () => {
   });
 });
 
+describe("citizen ID", () => {
+  // เลขทดสอบที่หลักตรวจสอบถูกต้อง (ไม่ใช่ของบุคคลจริง)
+  const ok1 = "1101700230708";
+  const ok2 = "3100600445678";
+  it("validates the check digit", () => {
+    expect(validCid(ok1)).toBe(true);
+    expect(validCid(ok2)).toBe(true);
+    expect(validCid("1101700230707")).toBe(false);
+    expect(validCid("123")).toBe(false);
+  });
+  it("parses lists, dashes and duplicates", () => {
+    const r = parseCids(`1-1017-00230-70-8\n${ok2}, ${ok1}\n12345`);
+    expect(r.valid).toEqual([ok1, ok2]);
+    expect(r.invalid).toEqual(["12345"]);
+    expect(maskCid(ok1)).toBe("1-1017-xxxxx-xx-8");
+  });
+});
+
+describe("MOPH Alert content", () => {
+  it("builds title/text/html per the 3.1 spec, escaped and without identifiers", () => {
+    const a = alertExtras({ ...report, hospitalName: "รพ.<ทดสอบ>" });
+    expect(a.message_type).toBe("HPT");
+    expect(a.message_title).toContain("สรุปเวรเช้า");
+    expect(a.message_text).toContain("ผู้ป่วย 4 ราย");
+    expect(a.message_html).toContain("&lt;ทดสอบ&gt;");
+    expect(a.message_html).not.toContain("<ทดสอบ>");
+    for (const s of ["สมชาย", "000123", "690001"]) expect(a.message_html).not.toContain(s);
+  });
+});
+
+describe("responses", () => {
+  it("reads message_code as documented and status as seen live", async () => {
+    expect((await readMophResponse(new Response('{"message":"Success","message_code":200}'))).ok).toBe(true);
+    const bad = await readMophResponse(new Response('{"message_code":401,"message":"No Cid"}'));
+    expect(bad.ok).toBe(false);
+    expect(bad.detail).toContain("No Cid");
+    expect((await readMophResponse(new Response('{"status":401,"message":"Unauthorized"}'))).ok).toBe(false);
+    expect((await readMophResponse(new Response("oops", { status: 502 }))).ok).toBe(false);
+  });
+});
+
 describe("sendNotify", () => {
   afterEach(() => vi.unstubAllGlobals());
-  const relay: NotifyConfig = { ...DEFAULT_NOTIFY, mode: "relay", url: "https://r.example/send", token: "tok" };
+  const out: Outgoing = buildOutgoing(report, "text");
+  const relay: NotifyConfig = { ...DEFAULT_NOTIFY, mode: "relay", url: "https://r.example/", token: "tok", channels: { notify: true, alert: true } };
+  const keys: DirectKeys = { clientKey: "nc", secretKey: "ns", alertClientKey: "ac", alertSecretKey: "as", alertCids: ["1101700230708"] };
+  const success = () => vi.fn(async () => new Response('{"message":"Success","message_code":200}'));
 
-  it("posts to the relay with the token", async () => {
-    const f = vi.fn(async () => new Response(JSON.stringify({ status: 200, message: "succeed" })));
+  it("relay: one request per channel, alert without cid", async () => {
+    const f = success();
     vi.stubGlobal("fetch", f);
-    const r = await sendNotify(relay, [{ type: "text", text: "x" }]);
+    const r = await sendNotify(relay, out);
     expect(r.ok).toBe(true);
-    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://r.example/send");
-    expect((init.headers as Record<string, string>)["x-relay-token"]).toBe("tok");
-    expect(JSON.parse(String(init.body))).toEqual({ messages: [{ type: "text", text: "x" }] });
+    const calls = f.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map((c) => c[0])).toEqual(["https://r.example/notify", "https://r.example/alert"]);
+    expect((calls[0][1].headers as Record<string, string>)["x-relay-token"]).toBe("tok");
+    expect(JSON.parse(String(calls[0][1].body))).toEqual({ messages: out.messages });
+    const alertBody = JSON.parse(String(calls[1][1].body));
+    expect(alertBody.cid).toBeUndefined();
+    expect(alertBody).toMatchObject({ message_type: "HPT", message_title: out.alert.message_title });
+    expect(relayUrl("https://r.example///", "alert")).toBe("https://r.example/alert");
   });
 
-  it("direct mode sends MOPH keys", async () => {
-    const f = vi.fn(async () => new Response("{}"));
+  it("direct: documented URLs, separate keys, cid for Alert", async () => {
+    const f = success();
     vi.stubGlobal("fetch", f);
-    await sendNotify({ ...DEFAULT_NOTIFY, mode: "direct" }, [], { clientKey: "c", secretKey: "s" });
-    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(MOPH_NOTIFY_URL);
-    expect(init.headers).toMatchObject({ "client-key": "c", "secret-key": "s" });
+    await sendNotify({ ...relay, mode: "direct" }, out, keys);
+    const calls = f.mock.calls as unknown as [string, RequestInit][];
+    expect(calls[0][0]).toBe(MOPH_NOTIFY_URL);
+    expect(MOPH_NOTIFY_URL).toBe("https://morpromt2f.moph.go.th/api/notify/send");
+    expect(calls[0][1].headers).toMatchObject({ "client-key": "nc", "secret-key": "ns" });
+    expect(calls[1][0]).toBe(MOPH_ALERT_URL);
+    expect(MOPH_ALERT_URL).toBe("https://morpromt2c.moph.go.th/alert/v3.1/messages");
+    expect(calls[1][1].headers).toMatchObject({ "client-key": "ac", "secret-key": "as" });
+    const b = JSON.parse(String(calls[1][1].body));
+    expect(b.cid).toEqual(["1101700230708"]);
+    expect(b.messages).toEqual(out.messages);
+    expect(b.message_html).toBe(out.alert.message_html);
   });
 
-  it("reports API errors and network (CORS) failures", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: 401, message: "Unauthorized" }))));
-    expect((await sendNotify(relay, [])).ok).toBe(false);
+  it("reports per-channel results", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        new Response(url.endsWith("/alert") ? '{"message_code":401,"message":"No Cid"}' : '{"message":"Success","message_code":200}'),
+      ),
+    );
+    const r = await sendNotify(relay, out);
+    expect(r.ok).toBe(false);
+    expect(r.results.notify?.ok).toBe(true);
+    expect(r.results.alert?.ok).toBe(false);
+    expect(r.detail).toContain("MOPH Alert");
+  });
+
+  it("network (CORS) failures", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
-    const r = await sendNotify({ ...DEFAULT_NOTIFY, mode: "direct" }, [], { clientKey: "c", secretKey: "s" });
+    const r = await sendNotify({ ...DEFAULT_NOTIFY, mode: "direct" }, out, keys);
     expect(r.ok).toBe(false);
     expect(r.detail).toContain("CORS");
   });
 
   it("refuses when not configured", async () => {
-    expect((await sendNotify(DEFAULT_NOTIFY, [])).ok).toBe(false);
-    expect((await sendNotify({ ...relay, url: "http://insecure" }, [])).detail).toContain("https");
+    expect((await sendNotify(DEFAULT_NOTIFY, out)).ok).toBe(false);
+    expect((await sendNotify({ ...relay, url: "http://insecure" }, out)).detail).toContain("https");
+    expect((await sendNotify({ ...relay, channels: { notify: false, alert: false } }, out)).detail).toContain("ช่องทาง");
+    const direct = { ...relay, mode: "direct" as const };
+    expect((await sendNotify(direct, out, { ...keys, alertCids: [] })).detail).toContain("เลขบัตร");
+    expect((await sendNotify(direct, out, { ...EMPTY_KEYS })).detail).toContain("MOPH Notify");
   });
 });
 
@@ -209,25 +301,51 @@ describe("runAutoNotify", () => {
 
 describe("relay worker", () => {
   afterEach(() => vi.unstubAllGlobals());
-  const env = { MOPH_CLIENT_KEY: "ck", MOPH_SECRET_KEY: "sk", RELAY_TOKEN: "rt", ALLOWED_ORIGINS: "https://app.example" };
-  const req = (headers: Record<string, string>, body: unknown) =>
-    new Request("https://relay.example/", { method: "POST", headers: { origin: "https://app.example", ...headers }, body: JSON.stringify(body) });
+  const env = {
+    MOPH_CLIENT_KEY: "ck", MOPH_SECRET_KEY: "sk", ALERT_CLIENT_KEY: "ak", ALERT_SECRET_KEY: "as",
+    ALERT_CIDS: "1101700230708, 3100600445678, 123", RELAY_TOKEN: "rt", ALLOWED_ORIGINS: "https://app.example",
+  };
+  const req = (path: string, headers: Record<string, string>, body: unknown) =>
+    new Request("https://relay.example" + path, { method: "POST", headers: { origin: "https://app.example", ...headers }, body: JSON.stringify(body) });
+  const msg = { messages: [{ type: "text", text: "hi" }] };
 
-  it("forwards with MOPH keys", async () => {
-    const f = vi.fn(async () => new Response('{"status":200}', { headers: { "content-type": "application/json" } }));
+  it("forwards Notify (/ and /notify) with Notify keys", async () => {
+    const f = vi.fn(async () => new Response('{"message":"Success","message_code":200}', { headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", f);
-    const res = await worker.fetch(req({ "x-relay-token": "rt" }, { messages: [{ type: "text", text: "hi" }] }), env);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("access-control-allow-origin")).toBe("https://app.example");
-    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    for (const path of ["/", "/notify"]) {
+      const res = await worker.fetch(req(path, { "x-relay-token": "rt" }, msg), env);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-allow-origin")).toBe("https://app.example");
+    }
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://morpromt2f.moph.go.th/api/notify/send");
     expect(init.headers).toMatchObject({ "client-key": "ck", "secret-key": "sk" });
   });
 
-  it("rejects bad token, origin and message types", async () => {
+  it("forwards Alert with Alert keys and only the configured cids", async () => {
+    const f = vi.fn(async () => new Response('{"message":"Success","message_code":200}'));
+    vi.stubGlobal("fetch", f);
+    const res = await worker.fetch(
+      req("/alert", { "x-relay-token": "rt" }, { ...msg, cid: ["9999999999999"], message_title: "t", message_text: "x", message_html: "<div>h</div>" }),
+      env,
+    );
+    expect(res.status).toBe(200);
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://morpromt2c.moph.go.th/alert/v3.1/messages");
+    expect(init.headers).toMatchObject({ "client-key": "ak", "secret-key": "as" });
+    const b = JSON.parse(String(init.body));
+    expect(b.cid).toEqual(["1101700230708", "3100600445678"]);
+    expect(b).toMatchObject({ message_title: "t", message_text: "x", message_html: "<div>h</div>", message_type: "HPT" });
+  });
+
+  it("rejects bad token, origin, path, message types and missing secrets", async () => {
     vi.stubGlobal("fetch", vi.fn());
-    expect((await worker.fetch(req({ "x-relay-token": "no" }, { messages: [{ type: "text", text: "x" }] }), env)).status).toBe(401);
-    expect((await worker.fetch(req({ "x-relay-token": "rt", origin: "https://evil.example" }, { messages: [] }), env)).status).toBe(403);
-    expect((await worker.fetch(req({ "x-relay-token": "rt" }, { messages: [{ type: "image" }] }), env)).status).toBe(400);
-    expect((await worker.fetch(req({ "x-relay-token": "rt" }, { messages: [{ type: "text", text: "x" }] }), { ...env, RELAY_TOKEN: "" })).status).toBe(500);
+    expect((await worker.fetch(req("/notify", { "x-relay-token": "no" }, msg), env)).status).toBe(401);
+    expect((await worker.fetch(req("/notify", { "x-relay-token": "rt", origin: "https://evil.example" }, msg), env)).status).toBe(403);
+    expect((await worker.fetch(req("/other", { "x-relay-token": "rt" }, msg), env)).status).toBe(404);
+    expect((await worker.fetch(req("/notify", { "x-relay-token": "rt" }, { messages: [{ type: "image" }] }), env)).status).toBe(400);
+    expect((await worker.fetch(req("/notify", { "x-relay-token": "rt" }, msg), { ...env, RELAY_TOKEN: "" })).status).toBe(500);
+    expect((await worker.fetch(req("/alert", { "x-relay-token": "rt" }, msg), { ...env, ALERT_CIDS: "" })).status).toBe(500);
+    expect((await worker.fetch(req("/alert", { "x-relay-token": "rt" }, msg), { ...env, ALERT_CLIENT_KEY: "" })).status).toBe(500);
   });
 });

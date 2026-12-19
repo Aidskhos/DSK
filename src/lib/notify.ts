@@ -4,18 +4,34 @@ import type { ShiftReport } from "./shiftReport";
 import type { HosVars } from "./staffStore";
 
 /**
- * แจ้งสรุปรายเวรผ่าน MOPH Notify (หมอพร้อม / MOPH Alert → LINE)
+ * แจ้งสรุปรายเวรผ่าน 2 ช่องทาง (ตามเอกสาร API ของ MOPH)
  *
- * ส่งได้ 2 แบบ
- * - "relay"  (แนะนำ): ส่งผ่านตัวกลาง เช่น Cloudflare Worker ใน relay/ — client-key / secret-key
- *            เก็บเป็น secret ที่ตัวกลาง ไม่อยู่ในเบราว์เซอร์และไม่อยู่ในฐานข้อมูล
- * - "direct": เรียก MOPH Notify จากเบราว์เซอร์โดยตรง — คีย์เก็บเฉพาะในเบราว์เซอร์เครื่องนี้
- *            (MOPH Notify อนุญาต CORS จากทุกโดเมน และตอบ HTTP 200 พร้อม {"status":401} เมื่อคีย์ผิด)
+ * - MOPH Notify (API Document MOPH Notify): ส่งเข้า "กลุ่ม LINE" ของหน่วยงาน
+ *     POST https://morpromt2f.moph.go.th/api/notify/send   body { messages: [LINE message] }
+ *     คีย์จาก CMS MOPH Notify › เมนูหน่วยบริการ
+ * - MOPH Alert (API Alert Free Form JSON 3.1): ส่งถึง "รายบุคคล" ใน LINE OA หมอพร้อม ตามเลขบัตรประชาชน
+ *     POST https://morpromt2c.moph.go.th/alert/v3.1/messages
+ *     body { cid: [...], messages: [...] (≤ 5 bubbles), message_title, message_html, message_text, message_type: "HPT" }
+ *     คีย์จาก CMS MOPH ALERTING
+ * ทั้งสองตอบ { message, message_code } — 200 = สำเร็จ, 401 = คีย์ผิด/ข้อความผิด/ไม่มี cid
+ *
+ * วิธีส่ง
+ * - "relay"  (แนะนำ): ผ่านตัวกลาง relay/worker.js — คีย์ทั้งหมดและเลขบัตรผู้รับ Alert เก็บเป็น secret ที่ตัวกลาง
+ * - "direct": เรียกจากเบราว์เซอร์โดยตรง — คีย์และเลขบัตรผู้รับเก็บเฉพาะในเบราว์เซอร์เครื่องนี้
+ * คีย์และเลขบัตรประชาชนไม่ถูกเขียนลงฐานข้อมูล HOSxP
  *
  * ข้อความมีเฉพาะตัวเลขรวมของเวร ไม่มีชื่อ, HN หรือข้อมูลระบุตัวผู้ป่วย
  */
 
-export const MOPH_NOTIFY_URL = "https://morpromt2f.moph.go.th/api/notify/send?messages=yes";
+export const MOPH_NOTIFY_URL = "https://morpromt2f.moph.go.th/api/notify/send";
+export const MOPH_ALERT_URL = "https://morpromt2c.moph.go.th/alert/v3.1/messages";
+
+export type Channel = "notify" | "alert";
+export const CHANNELS: Channel[] = ["notify", "alert"];
+export const CHANNEL_LABEL: Record<Channel, string> = {
+  notify: "MOPH Notify",
+  alert: "MOPH Alert",
+};
 
 export type NotifyMode = "off" | "relay" | "direct";
 export type NotifyFormat = "flex" | "text";
@@ -31,14 +47,57 @@ export interface NotifyConfig {
   auto: boolean;
   /** ส่งหลังจบเวรกี่นาที (รอให้บันทึกข้อมูลเวรครบ) */
   delayMin: number;
+  /** ช่องทางที่ส่ง: กลุ่ม LINE (Notify) และ/หรือรายบุคคลในหมอพร้อม (Alert) */
+  channels: Record<Channel, boolean>;
 }
 
-export const DEFAULT_NOTIFY: NotifyConfig = { mode: "off", url: "", token: "", format: "flex", auto: false, delayMin: 15 };
+export const DEFAULT_NOTIFY: NotifyConfig = {
+  mode: "off",
+  url: "",
+  token: "",
+  format: "flex",
+  auto: false,
+  delayMin: 15,
+  channels: { notify: true, alert: false },
+};
 
+/** ค่าสำหรับส่งตรงจากเบราว์เซอร์ — เก็บเฉพาะในเครื่องนี้ */
 export interface DirectKeys {
+  /** MOPH Notify */
   clientKey: string;
   secretKey: string;
+  /** MOPH Alert */
+  alertClientKey: string;
+  alertSecretKey: string;
+  /** เลขบัตรประชาชนผู้รับ MOPH Alert */
+  alertCids: string[];
 }
+
+export const EMPTY_KEYS: DirectKeys = { clientKey: "", secretKey: "", alertClientKey: "", alertSecretKey: "", alertCids: [] };
+
+/* ---------------- เลขบัตรประชาชน ---------------- */
+
+/** ตรวจเลขบัตรประชาชน 13 หลักพร้อมหลักตรวจสอบ */
+export function validCid(cid: string): boolean {
+  if (!/^\d{13}$/.test(cid)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(cid[i]) * (13 - i);
+  return (11 - (sum % 11)) % 10 === Number(cid[12]);
+}
+
+/** แยกเลขบัตรจากข้อความ (คั่นด้วยขึ้นบรรทัด, จุลภาค หรือช่องว่าง; ขีดถูกตัดออก) */
+export function parseCids(text: string): { valid: string[]; invalid: string[] } {
+  const parts = text
+    .split(/[\s,;]+/)
+    .map((p) => p.replace(/-/g, ""))
+    .filter(Boolean);
+  const valid = [...new Set(parts.filter(validCid))];
+  const invalid = parts.filter((p) => !validCid(p));
+  return { valid, invalid };
+}
+
+/** แสดงเลขบัตรแบบปิดบางส่วน เช่น 1-2345-xxxxx-xx-1 */
+export const maskCid = (cid: string) => `${cid[0]}-${cid.slice(1, 5)}-xxxxx-xx-${cid[12]}`;
 
 /* ---------------- browser-only values ---------------- */
 
@@ -66,13 +125,21 @@ function lsSet(k: string, v: string | null) {
 export function getDirectKeys(): DirectKeys {
   try {
     const v = JSON.parse(lsGet(KEYS_LS) ?? "{}");
-    return { clientKey: String(v.clientKey ?? ""), secretKey: String(v.secretKey ?? "") };
+    const str = (x: unknown) => (typeof x === "string" ? x : "");
+    return {
+      clientKey: str(v.clientKey),
+      secretKey: str(v.secretKey),
+      alertClientKey: str(v.alertClientKey),
+      alertSecretKey: str(v.alertSecretKey),
+      alertCids: Array.isArray(v.alertCids) ? v.alertCids.filter((c: unknown) => typeof c === "string" && validCid(c)) : [],
+    };
   } catch {
-    return { clientKey: "", secretKey: "" };
+    return { ...EMPTY_KEYS };
   }
 }
 export function setDirectKeys(k: DirectKeys | null) {
-  lsSet(KEYS_LS, k && (k.clientKey || k.secretKey) ? JSON.stringify(k) : null);
+  const empty = !k || (!k.clientKey && !k.secretKey && !k.alertClientKey && !k.alertSecretKey && k.alertCids.length === 0);
+  lsSet(KEYS_LS, empty ? null : JSON.stringify(k));
 }
 
 /** เครื่องนี้เป็นเครื่องที่ส่งอัตโนมัติหรือไม่ (เลือกเพียง 1–2 เครื่องที่เปิดหน้ารายงานค้างไว้) */
@@ -107,15 +174,17 @@ export const NOTIFY_SENT_VAR = "ERRPT_NTF_SENT";
 
 const MODES: NotifyMode[] = ["off", "relay", "direct"];
 
-/** "1|relay|flex|1|15" */
+/** "2|relay|flex|1|15|na"  (ช่องทาง: n = Notify, a = Alert) — รูปแบบ "1|…" (ก่อนมี Alert) ยังอ่านได้ */
 export function encodeNotifyCfg(c: NotifyConfig): string {
-  return ["1", c.mode, c.format, c.auto ? "1" : "0", String(c.delayMin)].join("|");
+  const ch = (c.channels.notify ? "n" : "") + (c.channels.alert ? "a" : "");
+  return ["2", c.mode, c.format, c.auto ? "1" : "0", String(c.delayMin), ch || "-"].join("|");
 }
 
 export function decodeNotifyCfg(v: string, url = "", token = ""): NotifyConfig {
   const p = (v ?? "").split("|");
-  if (p[0] !== "1") return { ...DEFAULT_NOTIFY, url, token };
+  if (p[0] !== "1" && p[0] !== "2") return { ...DEFAULT_NOTIFY, url, token };
   const delay = Number(p[4]);
+  const ch = p[0] === "1" ? "n" : (p[5] ?? "");
   return {
     mode: MODES.includes(p[1] as NotifyMode) ? (p[1] as NotifyMode) : "off",
     format: p[2] === "text" ? "text" : "flex",
@@ -123,6 +192,7 @@ export function decodeNotifyCfg(v: string, url = "", token = ""): NotifyConfig {
     delayMin: Number.isInteger(delay) && delay >= 0 && delay <= 240 ? delay : DEFAULT_NOTIFY.delayMin,
     url,
     token,
+    channels: { notify: ch.includes("n"), alert: ch.includes("a") },
   };
 }
 
@@ -173,7 +243,8 @@ export class LocalNotifyStore implements NotifyStore {
   constructor(public where = "เบราว์เซอร์เครื่องนี้") {}
   async load() {
     try {
-      return { ...DEFAULT_NOTIFY, ...JSON.parse(lsGet("er-report.notify.cfg") ?? "{}") } as NotifyConfig;
+      const v = JSON.parse(lsGet("er-report.notify.cfg") ?? "{}");
+      return { ...DEFAULT_NOTIFY, ...v, channels: { ...DEFAULT_NOTIFY.channels, ...(v.channels ?? {}) } } as NotifyConfig;
     } catch {
       return { ...DEFAULT_NOTIFY };
     }
@@ -352,6 +423,62 @@ export function buildMessages(r: ShiftReport, format: NotifyFormat): Flex[] {
   return format === "flex" ? [flexMessage(r)] : [{ type: "text", text: textMessage(r) }];
 }
 
+/* ---------------- MOPH Alert (หมอพร้อม) ---------------- */
+
+export interface AlertExtras {
+  /** หัวข้อตอนแจ้งเตือน */
+  message_title: string;
+  /** ชื่อรายการในกล่องข้อความ */
+  message_text: string;
+  /** เนื้อหาในกล่องข้อความ (HTML) */
+  message_html: string;
+  message_type: "HPT";
+}
+
+const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+export function alertExtras(r: ShiftReport): AlertExtras {
+  const lv = ["1", "2", "3", "4", "5"].map((k) => `ระดับ ${k}: ${r.byLevel[k]}`).join(" · ");
+  const rows = reportLines(r).map((l) => `${escHtml(l.label)}: <strong>${escHtml(l.value)}</strong>`);
+  const html =
+    `<div><strong>${escHtml(reportHeadline(r))}</strong><br>` +
+    `${escHtml(`${SHIFT_INFO[r.ref.shift].time} น. · ${r.hospitalName}`)}<br>` +
+    (r.partial ? `${escHtml(`(ข้อมูลระหว่างเวร ณ ${timeText(r.generatedAt)})`)}<br>` : "") +
+    `<br>ผู้ป่วย <strong>${r.patients}</strong> ราย<br>${escHtml(lv)}${r.byLevel["?"] ? ` · ไม่ระบุ: ${r.byLevel["?"]}` : ""}<br><br>` +
+    rows.join("<br>") +
+    `<br><br><small>ส่งโดย ${escHtml(r.sender)} · ${escHtml(timeText(r.generatedAt))} · รายงาน ER</small></div>`;
+  return {
+    message_title: `ER ${r.hospitalName}: ${reportHeadline(r)}`.slice(0, 100),
+    message_text: `${reportHeadline(r)} · ผู้ป่วย ${r.patients} ราย`.slice(0, 100),
+    message_html: html,
+    message_type: "HPT",
+  };
+}
+
+/** สิ่งที่จะส่งในหนึ่งครั้ง: LINE messages (ทั้งสองช่องทาง) + ส่วนเสริมของ Alert */
+export interface Outgoing {
+  messages: Flex[];
+  alert: AlertExtras;
+}
+
+export function buildOutgoing(r: ShiftReport, format: NotifyFormat): Outgoing {
+  return { messages: buildMessages(r, format), alert: alertExtras(r) };
+}
+
+export function testOutgoing(hospital: string, now = new Date()): Outgoing {
+  const when = now.toLocaleString("th-TH");
+  const text = `✅ ทดสอบการแจ้งเตือนจากระบบรายงานห้องฉุกเฉิน\n${hospital} · ${when}`;
+  return {
+    messages: [{ type: "text", text }],
+    alert: {
+      message_title: `ER ${hospital}: ทดสอบการแจ้งเตือน`.slice(0, 100),
+      message_text: "ทดสอบการแจ้งเตือนจากระบบรายงาน ER",
+      message_html: `<div><strong>ทดสอบการแจ้งเตือนจากระบบรายงานห้องฉุกเฉิน</strong><br>${escHtml(hospital)} · ${escHtml(when)}</div>`,
+      message_type: "HPT",
+    },
+  };
+}
+
 /* ---------------- send ---------------- */
 
 export interface SendResult {
@@ -359,50 +486,94 @@ export interface SendResult {
   detail: string;
 }
 
+export interface SendAllResult extends SendResult {
+  results: Partial<Record<Channel, SendResult>>;
+}
+
+const URL_OK = /^(https:\/\/\S+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\S*)?)$/i;
+
+export const activeChannels = (c: NotifyConfig) => CHANNELS.filter((ch) => c.channels[ch]);
+
+/** ยังส่งไม่ได้เพราะอะไร (null = พร้อม) */
 export function notifyReady(c: NotifyConfig, keys: DirectKeys = getDirectKeys()): string | null {
   if (c.mode === "off") return "ยังไม่ได้เปิดใช้การแจ้งเตือน";
-  if (c.mode === "relay" && !/^(https:\/\/\S+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\S*)?)$/i.test(c.url.trim())) return "ยังไม่ได้ตั้ง URL ของตัวกลาง (ต้องเป็น https://)";
-  if (c.mode === "direct" && (!keys.clientKey || !keys.secretKey)) return "ยังไม่ได้กรอก client-key / secret-key ในเครื่องนี้";
+  if (activeChannels(c).length === 0) return "ยังไม่ได้เลือกช่องทาง (MOPH Notify / MOPH Alert)";
+  if (c.mode === "relay") return URL_OK.test(c.url.trim()) ? null : "ยังไม่ได้ตั้ง URL ของตัวกลาง (ต้องเป็น https://)";
+  if (c.channels.notify && (!keys.clientKey || !keys.secretKey)) return "ยังไม่ได้กรอก client-key / secret-key ของ MOPH Notify ในเครื่องนี้";
+  if (c.channels.alert && (!keys.alertClientKey || !keys.alertSecretKey)) return "ยังไม่ได้กรอก client-key / secret-key ของ MOPH Alert ในเครื่องนี้";
+  if (c.channels.alert && keys.alertCids.length === 0) return "ยังไม่ได้กรอกเลขบัตรประชาชนผู้รับ MOPH Alert";
   return null;
 }
 
-export async function sendNotify(c: NotifyConfig, messages: Flex[], keys: DirectKeys = getDirectKeys()): Promise<SendResult> {
-  const notReady = notifyReady(c, keys);
-  if (notReady) return { ok: false, detail: notReady };
-  const url = c.mode === "relay" ? c.url.trim() : MOPH_NOTIFY_URL;
+/** URL ตัวกลางของแต่ละช่องทาง: <URL>/notify, <URL>/alert */
+export const relayUrl = (base: string, ch: Channel) => `${base.trim().replace(/\/+$/, "")}/${ch}`;
+
+/** อ่านผลตอบกลับ { message, message_code } (บางครั้งเป็น { status }) */
+export async function readMophResponse(res: Response): Promise<SendResult> {
+  const body = await res.text().catch(() => "");
+  let msg = body.slice(0, 200);
+  let code: number | null = null;
+  try {
+    const j = JSON.parse(body);
+    if (j && typeof j === "object") {
+      msg = String(j.message ?? j.Message ?? j.error ?? msg);
+      const c = j.message_code ?? j.status;
+      if (typeof c === "number") code = c;
+      else if (typeof c === "string" && /^\d+$/.test(c)) code = Number(c);
+    }
+  } catch {
+    /* not json */
+  }
+  const ok = res.ok && (code === null || (code >= 200 && code < 300));
+  return {
+    ok,
+    detail: ok ? `ส่งสำเร็จ${msg ? ` (${msg})` : ""}` : `ส่งไม่สำเร็จ HTTP ${res.status}${code !== null ? `/${code}` : ""}: ${msg || res.statusText}`,
+  };
+}
+
+/** ส่งหนึ่งช่องทาง */
+export async function sendChannel(c: NotifyConfig, ch: Channel, out: Outgoing, keys: DirectKeys = getDirectKeys()): Promise<SendResult> {
   const headers: Record<string, string> = { "content-type": "application/json" };
+  let url: string;
+  let body: Record<string, unknown>;
   if (c.mode === "relay") {
+    url = relayUrl(c.url, ch);
     if (c.token) headers["x-relay-token"] = c.token.trim();
+    // ตัวกลางเติม cid ผู้รับ Alert เอง (ALERT_CIDS) — เลขบัตรไม่ออกจากเบราว์เซอร์
+    body = ch === "alert" ? { messages: out.messages, ...out.alert } : { messages: out.messages };
   } else {
-    headers["client-key"] = keys.clientKey.trim();
-    headers["secret-key"] = keys.secretKey.trim();
+    url = ch === "alert" ? MOPH_ALERT_URL : MOPH_NOTIFY_URL;
+    headers["client-key"] = (ch === "alert" ? keys.alertClientKey : keys.clientKey).trim();
+    headers["secret-key"] = (ch === "alert" ? keys.alertSecretKey : keys.secretKey).trim();
+    body = ch === "alert" ? { cid: keys.alertCids, messages: out.messages, ...out.alert } : { messages: out.messages };
   }
   let res: Response;
   try {
-    res = await fetch(url, { method: "POST", headers, body: JSON.stringify({ messages }) });
+    res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
   } catch {
     return {
       ok: false,
       detail:
         c.mode === "direct"
-          ? "ติดต่อ MOPH Notify ไม่ได้ (เครือข่าย/ไฟร์วอลล์ของโรงพยาบาล หรือถูกบล็อก CORS) — ลองใหม่ หรือใช้แบบผ่านตัวกลาง"
+          ? `ติดต่อ ${CHANNEL_LABEL[ch]} ไม่ได้ (เครือข่าย/ไฟร์วอลล์ของโรงพยาบาล หรือถูกบล็อก CORS) — ลองใหม่ หรือใช้แบบผ่านตัวกลาง`
           : "ติดต่อตัวกลางไม่ได้ — ตรวจ URL และการตั้งค่า ALLOWED_ORIGINS ของตัวกลาง",
     };
   }
-  const body = await res.text().catch(() => "");
-  let msg = body.slice(0, 200);
-  let apiStatus: number | null = null;
-  try {
-    const j = JSON.parse(body);
-    if (j && typeof j === "object") {
-      msg = String(j.message ?? j.Message ?? j.error ?? msg);
-      if (typeof j.status === "number") apiStatus = j.status;
-    }
-  } catch {
-    /* not json */
-  }
-  const ok = res.ok && (apiStatus === null || (apiStatus >= 200 && apiStatus < 300));
-  return { ok, detail: ok ? `ส่งสำเร็จ${msg ? ` (${msg})` : ""}` : `ส่งไม่สำเร็จ HTTP ${res.status}${apiStatus ? `/${apiStatus}` : ""}: ${msg || res.statusText}` };
+  return readMophResponse(res);
+}
+
+/** ส่งทุกช่องทางที่เลือก */
+export async function sendNotify(c: NotifyConfig, out: Outgoing, keys: DirectKeys = getDirectKeys()): Promise<SendAllResult> {
+  const notReady = notifyReady(c, keys);
+  if (notReady) return { ok: false, detail: notReady, results: {} };
+  const results: Partial<Record<Channel, SendResult>> = {};
+  for (const ch of activeChannels(c)) results[ch] = await sendChannel(c, ch, out, keys);
+  const entries = Object.entries(results) as [Channel, SendResult][];
+  return {
+    ok: entries.every(([, r]) => r.ok),
+    detail: entries.map(([ch, r]) => `${CHANNEL_LABEL[ch]}: ${r.detail}`).join(" · "),
+    results,
+  };
 }
 
 /* ---------------- auto send ---------------- */

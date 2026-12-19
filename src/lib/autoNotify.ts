@@ -1,7 +1,7 @@
 import type { ErDataSource } from "./dataSource";
 import {
   addNotifyLog,
-  buildMessages,
+  buildOutgoing,
   dueShift,
   reportHeadline,
   sendNotify,
@@ -59,7 +59,7 @@ export async function runAutoNotify(
   let entry: NotifyLogEntry;
   try {
     const report = await collectShiftReport(ds, due);
-    const res = await sendNotify(cfg, buildMessages(report, cfg.format));
+    const res = await sendNotify(cfg, buildOutgoing(report, cfg.format));
     entry = { at: new Date().toISOString(), shift: reportHeadline(report), ok: res.ok, auto: true, detail: res.detail };
   } catch (e) {
     entry = { at: new Date().toISOString(), shift: code, ok: false, auto: true, detail: e instanceof Error ? e.message : String(e) };

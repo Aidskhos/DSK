@@ -27,7 +27,7 @@ const NAV: { id: Tab; icon: string; label: string; sub: string }[] = [
   { id: "staff", icon: "👩‍⚕️", label: "อัตรากำลัง", sub: "Productivity รายเวร" },
   { id: "refer", icon: "🚑", label: "ส่งต่อ / EMS", sub: "Refer in-out · ออกเหตุ" },
   { id: "list", icon: "📋", label: "รายชื่อผู้ป่วย", sub: "ค้นหา · ส่งออก CSV" },
-  { id: "notify", icon: "📣", label: "แจ้งเตือน MOPH", sub: "ส่งสรุปเวรเข้า LINE" },
+  { id: "notify", icon: "📣", label: "แจ้งเตือน MOPH", sub: "Notify · Alert หมอพร้อม" },
   { id: "schema", icon: "🛠", label: "ตรวจสอบฐานข้อมูล", sub: "ตาราง · คอลัมน์เวลา" },
 ];
 
