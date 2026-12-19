@@ -19,6 +19,31 @@ import type { DateRange } from "./lib/types";
 type Tab = "shift" | "overview" | "staff" | "refer" | "list" | "schema";
 const RANGE_TABS: Tab[] = ["overview", "staff", "refer", "list"];
 
+const NAV: { id: Tab; icon: string; label: string; sub: string }[] = [
+  { id: "shift", icon: "🕒", label: "รายงานเวร", sub: "สรุปส่งเวร ณ เวรนี้" },
+  { id: "overview", icon: "📊", label: "สรุปตามช่วงวันที่", sub: "แนวโน้ม · ระดับคัดกรอง" },
+  { id: "staff", icon: "👩‍⚕️", label: "อัตรากำลัง", sub: "Productivity รายเวร" },
+  { id: "refer", icon: "🚑", label: "ส่งต่อ / EMS", sub: "Refer in-out · ออกเหตุ" },
+  { id: "list", icon: "📋", label: "รายชื่อผู้ป่วย", sub: "ค้นหา · ส่งออก CSV" },
+  { id: "schema", icon: "🛠", label: "ตรวจสอบฐานข้อมูล", sub: "ตาราง · คอลัมน์เวลา" },
+];
+
+const NAV_KEY = "er-report.nav-collapsed";
+function readNavCollapsed(): boolean {
+  try {
+    return localStorage.getItem(NAV_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function writeNavCollapsed(v: boolean) {
+  try {
+    localStorage.setItem(NAV_KEY, v ? "1" : "0");
+  } catch {
+    /* storage blocked (sandboxed frame) */
+  }
+}
+
 export default function App() {
   const [ds, setDs] = useState<ErDataSource | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -151,6 +176,12 @@ const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
 function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
   const [tab, setTab] = useState<Tab>("shift");
+  const [navCollapsed, setNavCollapsed] = useState(() => readNavCollapsed());
+  const toggleNav = () =>
+    setNavCollapsed((c) => {
+      writeNavCollapsed(!c);
+      return !c;
+    });
   const isRangeTab = RANGE_TABS.includes(tab);
 
   /* ---------- รายงานเวร ---------- */
@@ -222,6 +253,41 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
         <button className="btn ghost sm no-print" onClick={onLogout}>ออกจากระบบ</button>
       </header>
 
+      <div className={`layout${navCollapsed ? " nav-collapsed" : ""}`}>
+      <nav className="sidenav glass no-print" aria-label="เมนูรายงาน">
+        <div className="sidenav-head">
+          <span className="sidenav-title">เมนู</span>
+          <button
+            className="sidenav-toggle"
+            onClick={toggleNav}
+            aria-label={navCollapsed ? "ขยายเมนู" : "ย่อเมนู"}
+            aria-expanded={!navCollapsed}
+            title={navCollapsed ? "ขยายเมนู" : "ย่อเมนู"}
+          >{navCollapsed ? "»" : "«"}</button>
+        </div>
+        <div role="tablist" aria-orientation="vertical" className="sidenav-list">
+          {NAV.map((n) => (
+            <button
+              key={n.id}
+              className="navitem"
+              role="tab"
+              aria-selected={tab === n.id}
+              onClick={() => setTab(n.id)}
+              title={navCollapsed ? n.label : undefined}
+            >
+              <span className="ni-icon" aria-hidden="true">{n.icon}</span>
+              <span className="ni-text">
+                <span className="ni-label">
+                  {n.label}
+                  {n.id === "list" && rangeData.data ? <span className="ni-count">{fmt(rangeData.data.visits.length)}</span> : null}
+                </span>
+                <span className="ni-sub">{n.sub}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </nav>
+
       <main>
         <div className="print-only">
           <h2 style={{ margin: "0 0 4px" }}>
@@ -232,16 +298,6 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
           )}
         </div>
 
-        <div className="tabs glass no-print" role="tablist">
-          <button className="tab" role="tab" aria-selected={tab === "shift"} onClick={() => setTab("shift")}>รายงานเวร</button>
-          <button className="tab" role="tab" aria-selected={tab === "overview"} onClick={() => setTab("overview")}>สรุปตามช่วงวันที่</button>
-          <button className="tab" role="tab" aria-selected={tab === "staff"} onClick={() => setTab("staff")}>อัตรากำลัง / Productivity</button>
-          <button className="tab" role="tab" aria-selected={tab === "refer"} onClick={() => setTab("refer")}>ส่งต่อ / EMS</button>
-          <button className="tab" role="tab" aria-selected={tab === "list"} onClick={() => setTab("list")}>
-            รายชื่อผู้ป่วย{rangeData.data ? ` (${fmt(rangeData.data.visits.length)})` : ""}
-          </button>
-          <button className="tab" role="tab" aria-selected={tab === "schema"} onClick={() => setTab("schema")}>ตรวจสอบฐานข้อมูล</button>
-        </div>
 
         {isRangeTab && (
           <div className="toolbar glass no-print">
@@ -365,6 +421,7 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
           {active.loadedAt ? `ข้อมูล ณ ${active.loadedAt.toLocaleTimeString("th-TH")} น. · ` : ""}แหล่งข้อมูล: HOSxP (er_regist, ovst) · © 2569 โรงพยาบาลดอยสะเก็ด
         </p>
       </main>
+      </div>
     </>
   );
 }
