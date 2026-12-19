@@ -1,8 +1,16 @@
 import type { ErSummary } from "../lib/report";
 import { thaiDate } from "../lib/report";
+import type { TimeKind } from "../lib/erQuery";
+import type { ErVisit } from "../lib/types";
 import { AgeSexBars, ChartCard, fmt, HBars, pct, useTheme, VBars } from "./charts";
+import { WaitTimes } from "./WaitTimes";
 
-export function Overview({ s }: { s: ErSummary }) {
+export function Overview({ s, visits, timeColumns, onConfigureTime }: {
+  s: ErSummary;
+  visits: ErVisit[];
+  timeColumns: Record<TimeKind, string | null>;
+  onConfigureTime?: () => void;
+}) {
   const th = useTheme();
   const knownTriage = s.triage.reduce((a, t) => a + t.count, 0);
   const longRange = s.daily.length > 45;
@@ -41,6 +49,15 @@ export function Overview({ s }: { s: ErSummary }) {
           ))}
         </div>
       </section>
+
+      <div style={{ marginBottom: 12 }}>
+        <WaitTimes
+          rows={visits}
+          doctorColumn={timeColumns.doctor}
+          triageColumn={timeColumns.triage}
+          onConfigure={onConfigureTime}
+        />
+      </div>
 
       <div className="grid cols-2" style={{ marginBottom: 12 }}>
         <ChartCard

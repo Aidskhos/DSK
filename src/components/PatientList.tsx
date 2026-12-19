@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { sexLabel, thaiDate, toCsv, TRIAGE_DEFAULT_NAME } from "../lib/report";
 import type { ErVisit } from "../lib/types";
 import { fmt } from "./charts";
+import { WaitBadge } from "./WaitTimes";
+import { waitState } from "../lib/waitTime";
 
 const PAGE = 100;
 
@@ -18,6 +20,7 @@ export function PatientList({ visits, filename }: { visits: ErVisit[]; filename:
         if (triage === "none" ? v.triage_level : triage && v.triage_level !== triage) return false;
         if (outcome === "admit" && !v.an) return false;
         if (outcome === "refer" && !v.refer_out) return false;
+        if (outcome === "overwait" && waitState(v, null).state !== "over") return false;
         if (!needle) return true;
         return [v.hn, v.vn, v.fname, v.lname, v.pdx, v.pdx_name, v.pttype_name]
           .some((x) => x && x.toLowerCase().includes(needle));
@@ -57,6 +60,7 @@ export function PatientList({ visits, filename }: { visits: ErVisit[]; filename:
           <option value="">ทุกผลการรักษา</option>
           <option value="admit">เฉพาะ Admit</option>
           <option value="refer">เฉพาะส่งต่อ</option>
+          <option value="overwait">รอพบแพทย์เกินเกณฑ์</option>
         </select>
         <span className="muted small">{fmt(filtered.length)} รายการ</span>
         <button className="btn" style={{ marginLeft: "auto" }} onClick={download} disabled={!filtered.length}>
@@ -69,7 +73,7 @@ export function PatientList({ visits, filename }: { visits: ErVisit[]; filename:
           <thead>
             <tr>
               <th>วันที่</th><th>เวลา</th><th>HN</th><th>VN</th><th>ชื่อ-สกุล</th><th>เพศ</th><th className="r">อายุ</th>
-              <th>คัดกรอง</th><th>ประเภท</th><th>Dx หลัก</th><th>สิทธิ</th><th>การจำหน่าย</th><th>AN / ส่งต่อ</th>
+              <th>คัดกรอง</th><th>รอพบแพทย์</th><th>ประเภท</th><th>Dx หลัก</th><th>สิทธิ</th><th>การจำหน่าย</th><th>AN / ส่งต่อ</th>
             </tr>
           </thead>
           <tbody>
@@ -89,6 +93,7 @@ export function PatientList({ visits, filename }: { visits: ErVisit[]; filename:
                     </span>
                   ) : "-"}
                 </td>
+                <td><WaitBadge v={v} nowMin={null} /></td>
                 <td>{v.emergency_type_name ?? "-"}</td>
                 <td title={v.pdx_name ?? ""}>{v.pdx ?? "-"}</td>
                 <td>{v.pttype_name ?? v.pttype ?? "-"}</td>
@@ -97,7 +102,7 @@ export function PatientList({ visits, filename }: { visits: ErVisit[]; filename:
               </tr>
             ))}
             {!rows.length && (
-              <tr><td colSpan={13} className="muted" style={{ textAlign: "center", padding: 24 }}>ไม่พบรายการ</td></tr>
+              <tr><td colSpan={14} className="muted" style={{ textAlign: "center", padding: 24 }}>ไม่พบรายการ</td></tr>
             )}
           </tbody>
         </table>

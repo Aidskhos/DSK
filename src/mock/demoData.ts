@@ -71,6 +71,8 @@ const DX: [[string, string], number][] = [
 // การมาถึงตามชั่วโมง: น้อยตอนดึก มากช่วงเย็น
 const HOUR_W = [3, 2, 2, 1, 1, 2, 3, 4, 5, 6, 6, 5, 5, 5, 5, 6, 7, 9, 10, 10, 9, 7, 5, 4];
 
+const WAIT_TARGET_DEMO: Record<string, number> = { "1": 0, "2": 10, "3": 30, "4": 60, "5": 120 };
+
 export function generateDemoVisits(range: DateRange, now = new Date()): ErVisit[] {
   const out: ErVisit[] = [];
   let seq = 0;
@@ -93,6 +95,14 @@ export function generateDemoVisits(range: DateRange, now = new Date()): ErVisit[
       // ผู้ป่วยที่มาภายใน 3 ชั่วโมงล่าสุดส่วนใหญ่ยังไม่บันทึกการจำหน่าย
       const pending = now.getTime() - at.getTime() < 3 * 3600_000 && r() < 0.7;
       const ymd = date.replace(/-/g, "").slice(2);
+      // ระยะเวลารอ: ส่วนใหญ่อยู่ในเกณฑ์ บางส่วนเกิน
+      const arriveMin = hour * 60 + minute;
+      const triageDelay = r() < 0.82 ? Math.floor(r() * 5) : 5 + Math.floor(r() * 8);
+      const target = WAIT_TARGET_DEMO[tl];
+      const doctorWait =
+        tl === "1" ? (r() < 0.75 ? 0 : 1 + Math.floor(r() * 4)) : Math.round(target * (r() < 0.78 ? 0.15 + r() * 0.85 : 1.05 + r() * 1.2));
+      const elapsed = (now.getTime() - at.getTime()) / 60000;
+      const seen = elapsed >= triageDelay + doctorWait;
       out.push({
         vn: `${ymd}${String(hour).padStart(2, "0")}${String(seq).padStart(5, "0")}`,
         hn: String(100000 + Math.floor(r() * 90000)).padStart(9, "0"),
@@ -115,6 +125,9 @@ export function generateDemoVisits(range: DateRange, now = new Date()): ErVisit[
         pdx_name: dxn,
         an: !pending && dc === "2" ? `${ymd}${String(seq).padStart(4, "0")}` : null,
         refer_out: !pending && dc === "3" ? 1 : 0,
+        arrive_min: arriveMin,
+        triage_min: elapsed >= triageDelay ? arriveMin + triageDelay : null,
+        doctor_min: seen ? arriveMin + triageDelay + doctorWait : null,
       });
     }
   }

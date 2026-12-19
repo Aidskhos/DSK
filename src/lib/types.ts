@@ -27,6 +27,10 @@ export interface ErVisit {
   an: string | null;
   /** 1 = ส่งต่อ (มีใน referout) */
   refer_out: number;
+  /** เวลาเป็นนาทีนับจาก 00:00 ของ vstdate (อาจเกิน 1440 ถ้าข้ามวัน) */
+  arrive_min: number | null;
+  triage_min: number | null;
+  doctor_min: number | null;
 }
 
 export interface DateRange {

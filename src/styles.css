@@ -46,7 +46,8 @@
   --triage-2: #f18a59;
   --triage-3: #fbb315;
   --triage-4: #0aac23;
-  --triage-5: #94a3b8;
+  --triage-5: #ffffff; /* สีขาว — แสดงพร้อมขอบเทา */
+  --triage-5-edge: #94a3b8;
 
   --good-text: #047857;
   --warn-bg: #fff9eb;
@@ -495,3 +496,48 @@ table.data tr.pending td:first-child { box-shadow: inset 4px 0 0 var(--secondary
   .card { break-inside: avoid; box-shadow: none; border: 1px solid var(--slate-200); backdrop-filter: none; }
   .table-wrap { max-height: none; overflow: visible; }
 }
+
+/* ระดับ 5 สีขาว: ใช้ขอบเทาให้มองเห็นบนพื้นขาว */
+.badge.l5, .triage .t.l5 .badge { color: var(--slate-700); box-shadow: inset 0 0 0 1.5px var(--triage-5-edge); }
+.triage .t.l5 { border-left-color: var(--triage-5-edge); }
+.tri-chip i, .tri-row .bar i, .rate-bar i { box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.14); }
+.tag.red { background: var(--err-bg); color: var(--err-ink); border: 1px solid var(--err-border); }
+
+/* ---------- ระยะเวลารอคอย ---------- */
+.wait-legend {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px;
+}
+.wait-legend .wl-triage {
+  grid-column: 1 / -1; font-size: 13.5px; padding: 8px 12px; border-radius: 10px;
+  background: var(--primary-50); color: var(--primary-800); border: 1px solid var(--primary-100, #fbe7f1);
+}
+.wait-legend .wl-item {
+  display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.75); border: 1px solid var(--slate-200); border-top: 4px solid var(--c);
+  font-size: 13px; line-height: 1.35;
+}
+.wait-legend .wl-item:last-child { border-top-color: var(--triage-5-edge); }
+.wait-legend .wl-item small { display: block; color: var(--slate-600); font-weight: 600; margin-top: 2px; }
+.wait-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
+.wait-tiles .wt { padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.8); border: 1px solid var(--slate-200); }
+.wait-tiles .wt .l { font-size: 12.5px; color: var(--slate-600); font-weight: 500; }
+.wait-tiles .wt .v { font-size: 26px; font-weight: 700; color: var(--slate-800); line-height: 1.2; }
+.wait-tiles .wt .f { font-size: 12px; color: var(--slate-500); }
+.wait-tiles .wt.warn { border-left: 5px solid var(--secondary-500); }
+.wait-tiles .wt.bad { border-left: 5px solid #dc3c3d; }
+.wait-tiles .wt.bad .v { color: var(--err-ink); }
+.wait-table td, .wait-table th { white-space: nowrap; }
+.rate { display: flex; align-items: center; gap: 8px; }
+.rate-bar { flex: 1; height: 8px; min-width: 80px; background: var(--slate-100); border-radius: 999px; overflow: hidden; }
+.rate-bar i { display: block; height: 100%; background: var(--primary-600); border-radius: 999px; }
+.rate b { min-width: 38px; text-align: right; }
+.wait-badge { display: inline-flex; align-items: baseline; gap: 4px; font-size: 13px; font-weight: 700; white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--slate-100); color: var(--slate-700); }
+.wait-badge small { font-weight: 500; font-size: 11px; }
+.wait-badge.met { background: #ecfdf5; color: #047857; }
+.wait-badge.over, .wait-badge.waiting-over { background: var(--err-bg); color: var(--err-ink); }
+.wait-badge.waiting { background: var(--secondary-100); color: #8e370e; }
+@media print {
+  .wait-legend { grid-template-columns: repeat(5, 1fr); }
+  .wait-panel { break-inside: avoid; }
+}
+.badge.none { background: var(--slate-100); color: var(--slate-500); }

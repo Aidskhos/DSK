@@ -14,17 +14,28 @@ import {
   type ShiftRef,
 } from "../lib/shift";
 import type { ErVisit } from "../lib/types";
+import type { TimeKind } from "../lib/erQuery";
+import { minutesSince, waitState } from "../lib/waitTime";
 import { fmt, pct, useTheme, VBars } from "./charts";
+import { WaitBadge, WaitTimes } from "./WaitTimes";
 
-type Filter = "all" | "critical" | "pending" | "admit" | "refer";
+type Filter = "all" | "critical" | "pending" | "overwait" | "admit" | "refer";
 
-const FILTERS: { key: Filter; label: string; test: (v: ErVisit) => boolean }[] = [
-  { key: "all", label: "ทั้งหมด", test: () => true },
-  { key: "critical", label: "ระดับ 1–2", test: isCritical },
-  { key: "pending", label: "รอจำหน่าย", test: isPending },
-  { key: "admit", label: "Admit", test: (v) => !!v.an },
-  { key: "refer", label: "ส่งต่อ", test: (v) => !!v.refer_out },
-];
+function makeFilters(nowMin: number | null): { key: Filter; label: string; test: (v: ErVisit) => boolean }[] {
+  return [
+    { key: "all", label: "ทั้งหมด", test: () => true },
+    { key: "critical", label: "ระดับ 1–2", test: isCritical },
+    { key: "pending", label: "รอจำหน่าย", test: isPending },
+    { key: "overwait", label: "รอพบแพทย์เกินเกณฑ์", test: (v) => isOverWait(v, nowMin) },
+    { key: "admit", label: "Admit", test: (v) => !!v.an },
+    { key: "refer", label: "ส่งต่อ", test: (v) => !!v.refer_out },
+  ];
+}
+
+function isOverWait(v: ErVisit, nowMin: number | null): boolean {
+  const st = waitState(v, nowMin).state;
+  return st === "over" || st === "waiting-over";
+}
 
 export function ShiftView(props: {
   shift: ShiftRef;
@@ -35,6 +46,8 @@ export function ShiftView(props: {
   onReload: () => void;
   autoRefresh: boolean;
   userName: string;
+  timeColumns: Record<TimeKind, string | null> | null;
+  onConfigureTime?: () => void;
 }) {
   const th = useTheme();
   const { shift: ref } = props;
@@ -54,7 +67,14 @@ export function ShiftView(props: {
   const critical = rows.filter(isCritical).length;
   const pending = rows.filter(isPending);
   const deaths = rows.filter(isDeath).length;
-  const watch = rows.filter((v) => isPending(v) || isCritical(v));
+  // เวรที่กำลังดำเนินอยู่: นับเวลารอของผู้ป่วยที่ยังไม่พบแพทย์ ณ ขณะนี้
+  const nowMin = status === "active" ? minutesSince(ref.date) : null;
+  const FILTERS = makeFilters(nowMin);
+  const waitingOver = nowMin === null ? undefined : rows.filter((v) => waitState(v, nowMin).state === "waiting-over").length;
+  const watch = rows
+    .filter((v) => isPending(v) || isCritical(v) || waitState(v, nowMin).state === "waiting-over")
+    // ผู้ที่กำลังรอเกินเกณฑ์ขึ้นก่อน
+    .sort((a, b) => Number(waitState(b, nowMin).state === "waiting-over") - Number(waitState(a, nowMin).state === "waiting-over"));
   const filterTest = FILTERS.find((f) => f.key === filter)!.test;
   const shown = rows.filter(filterTest);
   const now = currentShift();
@@ -167,7 +187,7 @@ export function ShiftView(props: {
 
             {/* ต้องติดตาม */}
             <section className="card watch">
-              <div className="card-head"><h3>ต้องติดตาม / ส่งต่อเวร</h3><span className="sub">ระดับ 1–2 หรือยังไม่จำหน่าย</span></div>
+              <div className="card-head"><h3>ต้องติดตาม / ส่งต่อเวร</h3><span className="sub">ระดับ 1–2 · ยังไม่จำหน่าย · รอเกินเกณฑ์</span></div>
               {watch.length === 0 ? (
                 <div className="empty-ok">✓ ไม่มีผู้ป่วยค้างติดตาม</div>
               ) : (
@@ -175,12 +195,14 @@ export function ShiftView(props: {
                   {watch.slice(0, 8).map((v) => (
                     <li key={v.vn}>
                       <span className="num t">{v.vsttime?.slice(0, 5) ?? "--:--"}</span>
-                      {v.triage_level && <span className={`badge l${v.triage_level}`} style={{ ["--c" as string]: `var(--triage-${v.triage_level}, var(--triage-5))` }}>{v.triage_level}</span>}
+                      {v.triage_level ? (
+                        <span className={`badge l${v.triage_level}`} style={{ ["--c" as string]: `var(--triage-${v.triage_level}, var(--triage-5))` }}>{v.triage_level}</span>
+                      ) : <span className="badge none" title="ไม่ระบุระดับ">-</span>}
                       <span className="who">
                         {[v.fname, v.lname].filter(Boolean).join(" ") || v.hn}
                         <small>HN {v.hn}{v.pdx ? ` · ${v.pdx}` : ""}</small>
                       </span>
-                      <span className={`tag ${isPending(v) ? "amber" : ""}`}>{isPending(v) ? "รอจำหน่าย" : v.dch_type_name ?? (v.an ? "Admit" : "")}</span>
+                      <WatchTag v={v} nowMin={nowMin} />
                     </li>
                   ))}
                   {watch.length > 8 && (
@@ -189,6 +211,17 @@ export function ShiftView(props: {
                 </ul>
               )}
             </section>
+          </div>
+
+          {/* ---------- ระยะเวลารอคอย ---------- */}
+          <div style={{ marginTop: 14 }}>
+            <WaitTimes
+              rows={rows}
+              doctorColumn={props.timeColumns?.doctor ?? null}
+              triageColumn={props.timeColumns?.triage ?? null}
+              waitingOver={waitingOver}
+              onConfigure={props.onConfigureTime}
+            />
           </div>
 
           {/* ---------- รายชื่อผู้ป่วยในเวร ---------- */}
@@ -208,7 +241,7 @@ export function ShiftView(props: {
             <div className="table-wrap">
               <table className="data big">
                 <thead>
-                  <tr><th>เวลา</th><th>ผู้ป่วย</th><th>อายุ/เพศ</th><th>คัดกรอง</th><th>การวินิจฉัย</th><th>ผล</th></tr>
+                  <tr><th>เวลา</th><th>ผู้ป่วย</th><th>อายุ/เพศ</th><th>คัดกรอง</th><th>รอพบแพทย์</th><th>การวินิจฉัย</th><th>ผล</th></tr>
                 </thead>
                 <tbody>
                   {rows.map((v) => (
@@ -225,6 +258,7 @@ export function ShiftView(props: {
                         ) : <span className="muted">-</span>}
                         {v.emergency_type_name && <div className="muted small">{v.emergency_type_name}</div>}
                       </td>
+                      <td><WaitBadge v={v} nowMin={nowMin} /></td>
                       <td style={{ whiteSpace: "normal", minWidth: 180 }}>
                         {v.pdx ? <><b>{v.pdx}</b> <span className="muted small">{v.pdx_name}</span></> : <span className="muted">-</span>}
                       </td>
@@ -240,7 +274,7 @@ export function ShiftView(props: {
                     </tr>
                   ))}
                   {!shown.length && (
-                    <tr className="no-print"><td colSpan={6} className="muted" style={{ textAlign: "center", padding: 28 }}>
+                    <tr className="no-print"><td colSpan={7} className="muted" style={{ textAlign: "center", padding: 28 }}>
                       {status === "future" ? "ยังไม่ถึงเวรนี้" : "ไม่มีผู้ป่วยในรายการนี้"}
                     </td></tr>
                   )}
@@ -275,4 +309,12 @@ function Big(p: { label: string; sub?: string; value: number; foot?: string; her
   ) : (
     <div className={cls}>{body}</div>
   );
+}
+
+function WatchTag({ v, nowMin }: { v: ErVisit; nowMin: number | null }) {
+  const w = waitState(v, nowMin);
+  if (w.state === "waiting-over") {
+    return <span className="tag red">รอ {w.minutes}/{w.target} นาที</span>;
+  }
+  return <span className={`tag ${isPending(v) ? "amber" : ""}`}>{isPending(v) ? "รอจำหน่าย" : v.dch_type_name ?? (v.an ? "Admit" : "")}</span>;
 }

@@ -5,7 +5,16 @@ import {
   BMSSessionError,
   type BMSSessionData,
 } from "bms-session-client";
-import { buildErVisitSql, columnNamesFromDescribe, ER_TABLES, MAX_ROWS, PAGE_SIZE } from "./erQuery";
+import {
+  buildErVisitSql,
+  columnNamesFromDescribe,
+  DEFAULT_TIME_CONFIG,
+  ER_TABLES,
+  MAX_ROWS,
+  PAGE_SIZE,
+  type TimeConfig,
+  type TimeKind,
+} from "./erQuery";
 import { normalizeRow } from "./report";
 import type { DateRange, ErVisit, SchemaMap } from "./types";
 import { generateDemoVisits } from "../mock/demoData";
@@ -28,6 +37,29 @@ export interface FetchResult {
   /** คอลัมน์/ตารางที่ไม่พบในฐานข้อมูล (ถูกแทนด้วยค่าว่าง) */
   missing: string[];
   sql: string;
+  /** คอลัมน์เวลาที่ใช้คำนวณระยะเวลารอคอย (null = ไม่มี) */
+  timeColumns: Record<TimeKind, string | null>;
+}
+
+/* ---------- ตั้งค่าคอลัมน์เวลา (เก็บในเบราว์เซอร์) ---------- */
+const TIME_CFG_KEY = "er-report.time-columns";
+
+export function getTimeConfig(): TimeConfig {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TIME_CFG_KEY) ?? "null");
+    if (raw && typeof raw === "object") return { ...DEFAULT_TIME_CONFIG, ...raw };
+  } catch {
+    /* ignore */
+  }
+  return { ...DEFAULT_TIME_CONFIG };
+}
+
+export function setTimeConfig(cfg: TimeConfig): void {
+  try {
+    localStorage.setItem(TIME_CFG_KEY, JSON.stringify(cfg));
+  } catch {
+    /* ignore */
+  }
 }
 
 export interface ErDataSource {
@@ -86,12 +118,15 @@ class BmsDataSource implements ErDataSource {
     let missing: string[] = [];
     let firstSql = "";
     let truncated = false;
+    let timeColumns: FetchResult["timeColumns"] = { arrival: null, triage: null, doctor: null };
+    const timeConfig = getTimeConfig();
 
     for (let offset = 0; ; offset += PAGE_SIZE) {
-      const q = buildErVisitSql(schema, PAGE_SIZE, offset);
+      const q = buildErVisitSql(schema, PAGE_SIZE, offset, timeConfig);
       if (!firstSql) {
         firstSql = q.sql;
         missing = q.missing;
+        timeColumns = q.timeColumns;
       }
       const res = await this.client.executeQuery(q.sql, params);
       if (res.MessageCode < 200 || res.MessageCode >= 300) {
@@ -106,7 +141,7 @@ class BmsDataSource implements ErDataSource {
         break;
       }
     }
-    return { visits, truncated, missing, sql: firstSql };
+    return { visits, truncated, missing, sql: firstSql, timeColumns };
   }
 
   async runSql(sql: string): Promise<Record<string, unknown>[]> {
@@ -161,7 +196,13 @@ class DemoDataSource implements ErDataSource {
 
   async fetchVisits(range: DateRange): Promise<FetchResult> {
     await new Promise((r) => setTimeout(r, 250));
-    return { visits: generateDemoVisits(range), truncated: false, missing: [], sql: "-- โหมดสาธิต: ไม่ได้เชื่อมฐานข้อมูลจริง" };
+    return {
+      visits: generateDemoVisits(range),
+      truncated: false,
+      missing: [],
+      sql: "-- โหมดสาธิต: ไม่ได้เชื่อมฐานข้อมูลจริง",
+      timeColumns: { arrival: "er_regist.enter_er_time", triage: "er_regist.triage_time", doctor: "er_regist.doctor_time" },
+    };
   }
 
   async inspectSchema(): Promise<SchemaMap> {

@@ -5,7 +5,7 @@ import type { SchemaMap } from "./types";
 const set = (...c: string[]) => new Set(c);
 
 const FULL: SchemaMap = {
-  er_regist: set("vn", "er_emergency_type", "er_emergency_level_id", "er_pt_type", "er_dch_type"),
+  er_regist: set("vn", "er_emergency_type", "er_emergency_level_id", "er_pt_type", "er_dch_type", "enter_er_time", "triage_time", "doctor_time"),
   ovst: set("vn", "hn", "vstdate", "vsttime", "an", "pttype"),
   patient: set("hn", "fname", "lname", "sex"),
   vn_stat: set("vn", "age_y", "pdx"),

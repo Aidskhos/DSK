@@ -256,15 +256,31 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
             onReload={() => shiftData.reload()}
             autoRefresh={followNow && shiftActive}
             userName={info.userName}
+            timeColumns={shiftData.data?.timeColumns ?? null}
+            onConfigureTime={info.mode === "demo" ? undefined : () => setTab("schema")}
           />
         ) : tab === "schema" ? (
-          <SchemaCheck ds={ds} lastSql={rangeData.data?.sql ?? ""} missing={missing} />
+          <SchemaCheck
+            ds={ds}
+            lastSql={rangeData.data?.sql ?? ""}
+            missing={missing}
+            timeColumns={rangeData.data?.timeColumns ?? null}
+            onTimeConfigChanged={() => {
+              void rangeData.reload();
+              void shiftData.reload();
+            }}
+          />
         ) : rangeData.loading && !rangeData.data ? (
           <div className="loading"><div className="spinner" />กำลังดึงข้อมูล… {rangeData.progress ? `${fmt(rangeData.progress)} รายการ` : ""}</div>
         ) : rangeData.data && summary ? (
           <div style={{ opacity: rangeData.loading ? 0.55 : 1, transition: "opacity .2s" }}>
             {tab === "overview" ? (
-              <Overview s={summary} />
+              <Overview
+                s={summary}
+                visits={rangeData.data.visits}
+                timeColumns={rangeData.data.timeColumns}
+                onConfigureTime={info.mode === "demo" ? undefined : () => setTab("schema")}
+              />
             ) : (
               <PatientList visits={rangeData.data.visits} filename={`er-report_${range.from}_${range.to}.csv`} />
             )}
