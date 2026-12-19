@@ -1,4 +1,5 @@
 import {
+  cleanEscort,
   DEFAULT_PROD_SETTINGS,
   getProdSettings,
   getStaffMap,
@@ -22,7 +23,9 @@ import { SHIFT_ORDER } from "./shift";
  *
  * ค่าที่เก็บสั้นเสมอ (ไม่เกิน ~40 ตัวอักษร) เพื่อให้พอกับคอลัมน์ข้อความทุกขนาด:
  *   ERRPT_STF_20261218 = "n=3,1,1;m=4,1,2;a=4,1,2"   (เฉพาะเวรที่บันทึก)
- *   ERRPT_PROD_CFG     = "1|3.2,2.5,1,0.5,0.24,0.5|7|1|90,110|3,1,1;4,1,2;4,1,2"
+ *       (ตัวที่ 4 ถ้ามี = ชั่วโมงที่ออกไปส่งต่อ/EMS ตามจริง เช่น "m=4,1,2,1.5")
+ *   ERRPT_PROD_CFG     = "2|3.2,2.5,1,0.5,0.24,0.5|7|1|90,110|3,1,1;4,1,2;4,1,2|1,2,111111,0,1,1"
+ *   ERRPT_REFER_HRS    = "10001=1.5;10002=3"   (เวลาไป-กลับตามโรงพยาบาลปลายทาง)
  */
 
 export interface HosVars {
@@ -32,6 +35,7 @@ export interface HosVars {
 
 export const STAFF_VAR_PREFIX = "ERRPT_STF_";
 export const SETTINGS_VAR = "ERRPT_PROD_CFG";
+export const REFER_HOSP_VAR = "ERRPT_REFER_HRS";
 
 const SHIFT_CODE: Record<Shift, string> = { night: "n", morning: "m", afternoon: "a" };
 const CODE_SHIFT: Record<string, Shift> = { n: "night", m: "morning", a: "afternoon" };
@@ -53,38 +57,46 @@ export type DayStaff = Partial<Record<Shift, StaffCount>>;
 
 export function encodeDay(day: DayStaff): string {
   return SHIFT_ORDER.filter((sh) => day[sh])
-    .map((sh) => `${SHIFT_CODE[sh]}=${day[sh]!.rn},${day[sh]!.pn},${day[sh]!.na}`)
+    .map((sh) => {
+      const x = day[sh]!;
+      return `${SHIFT_CODE[sh]}=${x.rn},${x.pn},${x.na}${typeof x.lost === "number" ? `,${+x.lost.toFixed(2)}` : ""}`;
+    })
     .join(";");
 }
 
 export function decodeDay(v: string): DayStaff {
   const out: DayStaff = {};
   for (const part of (v ?? "").split(";")) {
-    const m = part.trim().match(/^([nma])=(\d+),(\d+),(\d+)$/);
+    const m = part.trim().match(/^([nma])=(\d+),(\d+),(\d+)(?:,(\d+(?:\.\d+)?))?$/);
     if (!m) continue;
     const [rn, pn, na] = [int(m[2]), int(m[3]), int(m[4])];
     if (rn === null || pn === null || na === null) continue;
-    out[CODE_SHIFT[m[1]]] = { rn, pn, na };
+    const staff: StaffCount = { rn, pn, na };
+    const lost = m[5] === undefined ? null : nonneg(m[5]);
+    if (lost !== null && lost <= 24 * 10) staff.lost = lost;
+    out[CODE_SHIFT[m[1]]] = staff;
   }
   return out;
 }
 
 export function encodeSettings(s: ProdSettings): string {
   const d = (x: StaffCount) => `${x.rn},${x.pn},${x.na}`;
+  const e = s.escort;
   return [
-    "1",
+    "2",
     LEVEL_KEYS.map((k) => s.hours[k]).join(","),
     s.hoursPerStaff,
     s.countPn ? 1 : 0,
     `${s.low},${s.high}`,
     SHIFT_ORDER.map((sh) => d(s.defaults[sh])).join(";"),
+    [e.referNurses, e.referHours, LEVEL_KEYS.map((k) => (e.referLevels[k] ? 1 : 0)).join(""), e.ems ? 1 : 0, e.emsNurses, e.emsHours].join(","),
   ].join("|");
 }
 
 /** null = ไม่มีค่า หรือรูปแบบไม่ถูกต้อง */
 export function decodeSettings(v: string): ProdSettings | null {
   const p = (v ?? "").split("|");
-  if (p[0] !== "1" || p.length !== 6) return null;
+  if (!((p[0] === "1" && p.length === 6) || (p[0] === "2" && p.length === 7))) return null;
   const hours = p[1].split(",").map(nonneg);
   const band = p[4].split(",").map(nonneg);
   const defs = p[5].split(";").map((x) => x.split(",").map(int));
@@ -99,10 +111,38 @@ export function decodeSettings(v: string): ProdSettings | null {
     low: band[0]!,
     high: band[1]!,
     defaults: { ...DEFAULT_PROD_SETTINGS.defaults },
+    escort: decodeEscort(p[6]) ?? cleanEscort(undefined),
   };
   LEVEL_KEYS.forEach((k, i) => (s.hours[k] = hours[i]!));
   SHIFT_ORDER.forEach((sh, i) => (s.defaults[sh] = { rn: defs[i][0]!, pn: defs[i][1]!, na: defs[i][2]! }));
   return s;
+}
+
+function decodeEscort(v: string | undefined): ProdSettings["escort"] | null {
+  if (!v) return null;
+  const x = v.split(",");
+  if (x.length !== 6 || !/^[01]{6}$/.test(x[2])) return null;
+  const nums = [x[0], x[1], x[4], x[5]].map(nonneg);
+  if (nums.some((n) => n === null)) return null;
+  const referLevels = { ...DEFAULT_PROD_SETTINGS.escort.referLevels };
+  LEVEL_KEYS.forEach((k, i) => (referLevels[k] = x[2][i] === "1"));
+  return cleanEscort({ referNurses: nums[0]!, referHours: nums[1]!, referLevels, ems: x[3] === "1", emsNurses: nums[2]!, emsHours: nums[3]! });
+}
+
+export function encodeHospHours(byHosp: Record<string, number>): string {
+  return Object.entries(byHosp)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${+v.toFixed(2)}`)
+    .join(";");
+}
+
+export function decodeHospHours(v: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const part of (v ?? "").split(";")) {
+    const m = part.trim().match(/^([A-Za-z0-9]{1,10})=(\d+(?:\.\d+)?)$/);
+    if (m) out[m[1]] = Number(m[2]);
+  }
+  return cleanEscort({ byHosp: out }).byHosp;
 }
 
 /* ---------------- store ---------------- */
@@ -153,13 +193,20 @@ export class HosxpStaffStore implements StaffStore {
   constructor(private vars: HosVars) {}
 
   async loadSettings(): Promise<ProdSettings> {
-    return decodeSettings(await this.vars.get(SETTINGS_VAR)) ?? DEFAULT_PROD_SETTINGS;
+    const [cfg, hosp] = await Promise.all([this.vars.get(SETTINGS_VAR), this.vars.get(REFER_HOSP_VAR)]);
+    const s = decodeSettings(cfg) ?? DEFAULT_PROD_SETTINGS;
+    return { ...s, escort: { ...s.escort, byHosp: decodeHospHours(hosp) } };
   }
 
   async saveSettings(s: ProdSettings): Promise<void> {
     const v = encodeSettings(s);
     await this.vars.set(SETTINGS_VAR, v);
     await this.verify(SETTINGS_VAR, v);
+    const h = encodeHospHours(s.escort.byHosp);
+    if (h !== (await this.vars.get(REFER_HOSP_VAR))) {
+      await this.vars.set(REFER_HOSP_VAR, h);
+      await this.verify(REFER_HOSP_VAR, h);
+    }
   }
 
   /** อ่านทีละวัน (ครั้งละไม่เกิน 4 คำขอ) */

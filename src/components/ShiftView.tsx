@@ -224,7 +224,7 @@ export function ShiftView(props: {
 
           {/* ---------- อัตรากำลัง ---------- */}
           <div style={{ marginTop: 14 }}>
-            <ShiftStaffCard ds={props.ds} rows={rows} date={ref.date} shift={ref.shift} emsCount={emsCount} reloadKey={props.loadedAt} />
+            <ShiftStaffCard ds={props.ds} rows={rows} dayVisits={props.visits ?? []} emsRuns={props.emsRuns} date={ref.date} shift={ref.shift} emsCount={emsCount} reloadKey={props.loadedAt} />
           </div>
 
           {/* ---------- ระยะเวลารอคอย ---------- */}

@@ -22,7 +22,7 @@ export function currentShift(now = new Date()): ShiftRef {
   return { date: isoLocal(now), shift: h < 8 ? "night" : h < 16 ? "morning" : "afternoon" };
 }
 
-function addDays(date: string, n: number): string {
+export function addDays(date: string, n: number): string {
   const [y, m, d] = date.split("-").map(Number);
   return isoLocal(new Date(y, m - 1, d + n));
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeShift, DEFAULT_PROD_SETTINGS, productivityTable, statusOf, summarizeProductivity } from "./productivity";
+import { computeShift, DEFAULT_PROD_SETTINGS, escortLoad, productivityTable, referStartMin, statusOf, summarizeProductivity } from "./productivity";
 import { normalizeRow } from "./report";
 import type { ErVisit } from "./types";
 
@@ -54,5 +54,48 @@ describe("productivityTable", () => {
   it("skips future shifts", () => {
     const t = productivityTable([], "2026-12-01", "2026-12-01", {}, S, (_d, sh) => sh === "afternoon");
     expect(t).toHaveLength(2);
+  });
+});
+
+describe("escort (staff away on refer / EMS)", () => {
+  const ref = (time: string, refer: string | null, hosp: string | null = null, level = "2", date = "2026-12-01"): ErVisit => ({
+    ...v(level, time, date), refer_out: 1, refer_time: refer, refer_hospcode: hosp,
+  });
+
+  it("splits a refer escort across the shifts it overlaps", () => {
+    // ส่งต่อ 15:00 ไป-กลับ 2 ชม. → เช้า 1 ชม. + บ่าย 1 ชม.
+    const m = escortLoad([ref("13:00", "15:00:00")], null, S);
+    expect(m.get("2026-12-01|morning")).toMatchObject({ refers: 1, referHours: 1 });
+    expect(m.get("2026-12-01|afternoon")).toMatchObject({ refers: 0, referHours: 1 });
+  });
+  it("crosses midnight into the next day's night shift and uses per-hospital time and nurse count", () => {
+    const s = { ...S, escort: { ...S.escort, referNurses: 2, byHosp: { "10001": 3 } } };
+    const m = escortLoad([ref("22:30", "23:00:00", "10001")], null, s);
+    expect(m.get("2026-12-01|afternoon")?.referHours).toBeCloseTo(2); // 1 ชม. × 2 คน
+    expect(m.get("2026-12-02|night")?.referHours).toBeCloseTo(4); // 2 ชม. × 2 คน
+  });
+  it("treats a refer time earlier than arrival as after midnight, and falls back to arrival time", () => {
+    expect(referStartMin(ref("23:30", "01:00:00"))).toBe(1500);
+    expect(referStartMin(ref("10:15", null))).toBe(615);
+  });
+  it("skips excluded triage levels and counts EMS only when enabled", () => {
+    const s = { ...S, escort: { ...S.escort, referLevels: { ...S.escort.referLevels, "5": false } } };
+    expect(escortLoad([ref("10:00", "11:00:00", null, "5")], null, s).size).toBe(0);
+    const runs = [{ date: "2026-12-01", minute: 600, type: null, raw: {} }];
+    expect(escortLoad([], runs, S).size).toBe(0);
+    expect(escortLoad([], runs, { ...S, escort: { ...S.escort, ems: true } }).get("2026-12-01|morning")).toMatchObject({ ems: 1, emsHours: 1 });
+  });
+  it("lowers available nursing hours and raises productivity; manual hours override", () => {
+    const rows = Array(10).fill(0).map(() => v("3", "09:00")); // 10 ชม.
+    const load = { refers: 1, referHours: 2, ems: 0, emsHours: 0 };
+    const r = computeShift(rows, "2026-12-01", "morning", { rn: 2, pn: 0, na: 0 }, true, S, load);
+    expect(r.productivityBase).toBeCloseTo((10 * 100) / 14);
+    expect(r.effectiveHours).toBe(12);
+    expect(r.productivity).toBeCloseTo((10 * 100) / 12);
+    expect(r.neededNurses).toBeCloseTo(12 / 7);
+    const manual = computeShift(rows, "2026-12-01", "morning", { rn: 2, pn: 0, na: 0, lost: 4 }, true, S, load);
+    expect(manual).toMatchObject({ lostHours: 4, lostManual: true, effectiveHours: 10 });
+    const all = computeShift(rows, "2026-12-01", "morning", { rn: 1, pn: 0, na: 0, lost: 9 }, true, S, load);
+    expect(all).toMatchObject({ lostHours: 7, effectiveHours: 0, productivity: null, status: "nostaff" });
   });
 });
