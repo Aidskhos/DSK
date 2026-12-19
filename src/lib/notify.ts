@@ -10,7 +10,7 @@ import type { HosVars } from "./staffStore";
  * - "relay"  (แนะนำ): ส่งผ่านตัวกลาง เช่น Cloudflare Worker ใน relay/ — client-key / secret-key
  *            เก็บเป็น secret ที่ตัวกลาง ไม่อยู่ในเบราว์เซอร์และไม่อยู่ในฐานข้อมูล
  * - "direct": เรียก MOPH Notify จากเบราว์เซอร์โดยตรง — คีย์เก็บเฉพาะในเบราว์เซอร์เครื่องนี้
- *            ใช้ได้เมื่อ MOPH Notify อนุญาต CORS เท่านั้น
+ *            (MOPH Notify อนุญาต CORS จากทุกโดเมน และตอบ HTTP 200 พร้อม {"status":401} เมื่อคีย์ผิด)
  *
  * ข้อความมีเฉพาะตัวเลขรวมของเวร ไม่มีชื่อ, HN หรือข้อมูลระบุตัวผู้ป่วย
  */
@@ -385,7 +385,7 @@ export async function sendNotify(c: NotifyConfig, messages: Flex[], keys: Direct
       ok: false,
       detail:
         c.mode === "direct"
-          ? "เบราว์เซอร์ส่งไม่ได้ (MOPH Notify อาจไม่อนุญาตให้เรียกจากหน้าเว็บ — CORS) ให้ใช้แบบผ่านตัวกลางแทน"
+          ? "ติดต่อ MOPH Notify ไม่ได้ (เครือข่าย/ไฟร์วอลล์ของโรงพยาบาล หรือถูกบล็อก CORS) — ลองใหม่ หรือใช้แบบผ่านตัวกลาง"
           : "ติดต่อตัวกลางไม่ได้ — ตรวจ URL และการตั้งค่า ALLOWED_ORIGINS ของตัวกลาง",
     };
   }

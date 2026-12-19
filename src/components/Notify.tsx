@@ -234,7 +234,7 @@ export function NotifyDialog(props: {
 const MODE_LABEL: Record<NotifyMode, { t: string; d: string }> = {
   off: { t: "ปิด", d: "ไม่ส่งแจ้งเตือน" },
   relay: { t: "ส่งผ่านตัวกลาง (แนะนำ)", d: "คีย์ MOPH เก็บที่ตัวกลาง เช่น Cloudflare Worker ใน relay/ — ปลอดภัยที่สุด ใช้ได้ทุกเครื่อง" },
-  direct: { t: "ส่งตรงจากเบราว์เซอร์", d: "คีย์เก็บในเบราว์เซอร์เครื่องนี้เท่านั้น — ใช้ได้เมื่อ MOPH Notify อนุญาตให้เรียกจากหน้าเว็บ (CORS)" },
+  direct: { t: "ส่งตรงจากเบราว์เซอร์", d: "ง่ายที่สุด ไม่ต้องมีตัวกลาง — คีย์เก็บในเบราว์เซอร์เครื่องนี้ ต้องกรอกทุกเครื่องที่ใช้ส่ง" },
 };
 
 export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyState }) {
