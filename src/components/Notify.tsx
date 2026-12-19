@@ -12,9 +12,8 @@ import {
   getDirectKeys,
   getNotifyLog,
   isAutoHost,
-  maskCid,
+  DIRECT_ALERT_BLOCKED,
   notifyReady,
-  parseCids,
   reportHeadline,
   reportLines,
   sendNotify,
@@ -178,13 +177,8 @@ export function AlertInboxPreview({ report }: { report: ShiftReport }) {
 
 /** ช่องทางที่จะส่ง (แสดงในหน้าต่างส่ง) */
 function channelSummary(cfg: NotifyConfig): string {
-  const keys = getDirectKeys();
   return activeChannels(cfg)
-    .map((ch) =>
-      ch === "notify"
-        ? `${CHANNEL_LABEL.notify} (กลุ่ม LINE)`
-        : `${CHANNEL_LABEL.alert} (หมอพร้อม${cfg.mode === "direct" ? ` ${keys.alertCids.length} คน` : " · ผู้รับตามที่ตั้งในตัวกลาง"})`,
-    )
+    .map((ch) => (ch === "notify" ? `${CHANNEL_LABEL.notify} (กลุ่ม LINE)` : `${CHANNEL_LABEL.alert} (หมอพร้อม · ผู้รับตามที่ตั้งในตัวกลาง)`))
     .join(" และ ");
 }
 
@@ -292,7 +286,7 @@ export function NotifyDialog(props: {
 const MODE_LABEL: Record<NotifyMode, { t: string; d: string }> = {
   off: { t: "ปิด", d: "ไม่ส่งแจ้งเตือน" },
   relay: { t: "ส่งผ่านตัวกลาง (แนะนำ)", d: "คีย์และเลขบัตรผู้รับเก็บที่ตัวกลาง (Cloudflare Worker ใน relay/) — ปลอดภัยที่สุด ใช้ได้ทุกเครื่อง" },
-  direct: { t: "ส่งตรงจากเบราว์เซอร์", d: "ไม่ต้องมีตัวกลาง — คีย์และเลขบัตรผู้รับเก็บในเบราว์เซอร์เครื่องนี้ ต้องกรอกทุกเครื่องที่ใช้ส่ง" },
+  direct: { t: "ส่งตรงจากเบราว์เซอร์", d: "เฉพาะ MOPH Notify — ไม่ต้องมีตัวกลาง คีย์เก็บในเบราว์เซอร์เครื่องนี้ ต้องกรอกทุกเครื่องที่ใช้ส่ง" },
 };
 
 export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyState }) {
@@ -303,8 +297,6 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
   const [msg, setMsg] = useState<SendAllResult | null>(null);
   const [log, setLog] = useState<NotifyLogEntry[]>(() => getNotifyLog());
   const [showSecret, setShowSecret] = useState(false);
-  const [cidText, setCidText] = useState(() => getDirectKeys().alertCids.join("\n"));
-  const cids = useMemo(() => parseCids(cidText), [cidText]);
   const demo = ds.info.mode === "demo";
 
   useEffect(() => setDraft(state.cfg), [state.cfg]);
@@ -331,7 +323,7 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
     setMsg(null);
     try {
       await state.save(draft);
-      if (draft.mode === "direct") setDirectKeys(effKeys);
+      if (draft.mode === "direct") setDirectKeys(keys);
       setMsg({ ok: true, detail: `บันทึกแล้ว — ${ds.notifyStore.where}`, results: {} });
     } catch (e) {
       setMsg({ ok: false, detail: `บันทึกไม่สำเร็จ: ${explainError(e)} — ผู้ใช้ต้องมีสิทธิ์ตั้งค่าตัวแปรระบบ HOSxP`, results: {} });
@@ -347,7 +339,7 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
 
   const test = async () => {
     setMsg(null);
-    const res = await sendNotify(draft, testOutgoing(ds.info.hospitalName || ds.info.hospitalCode), effKeys);
+    const res = await sendNotify(draft, testOutgoing(ds.info.hospitalName || ds.info.hospitalCode), keys);
     record({ at: new Date().toISOString(), shift: "ทดสอบ", ok: res.ok, auto: false, detail: res.detail });
     setMsg(res);
   };
@@ -355,15 +347,13 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
   const sendPreview = async () => {
     if (!preview) return;
     setMsg(null);
-    const res = await sendNotify(draft, buildOutgoing(preview, draft.format), effKeys);
+    const res = await sendNotify(draft, buildOutgoing(preview, draft.format), keys);
     record({ at: new Date().toISOString(), shift: reportHeadline(preview), ok: res.ok, auto: false, detail: res.detail });
     setMsg(res);
   };
 
-  const effKeys: DirectKeys = { ...keys, alertCids: cids.valid };
-  const savedKeys = getDirectKeys();
-  const keysDirty = draft.mode === "direct" && JSON.stringify(effKeys) !== JSON.stringify(savedKeys);
-  const notReady = notifyReady(draft, effKeys);
+  const keysDirty = draft.mode === "direct" && JSON.stringify(keys) !== JSON.stringify(getDirectKeys());
+  const notReady = notifyReady(draft, keys);
   const setCh = (ch: Channel, on: boolean) => setDraft({ ...draft, channels: { ...draft.channels, [ch]: on } });
   const nextDue = dueShift(new Date(), draft.delayMin);
 
@@ -392,7 +382,7 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
             <input type="checkbox" checked={draft.channels.alert} onChange={(e) => setCh("alert", e.target.checked)} />
             <span>
               <b>MOPH Alert — รายบุคคลในหมอพร้อม</b>
-              <span className="muted small">ส่งถึงผู้บริหาร/หัวหน้าเวรใน LINE OA หมอพร้อมตามเลขบัตรประชาชน และเข้ากล่องข้อความแอปหมอพร้อม · คีย์จาก CMS MOPH ALERTING</span>
+              <span className="muted small">ส่งถึงผู้บริหาร/หัวหน้าเวรใน LINE OA หมอพร้อมตามเลขบัตรประชาชน และเข้ากล่องข้อความแอปหมอพร้อม · คีย์จาก CMS MOPH ALERTING · ต้องส่งผ่านตัวกลาง</span>
             </span>
           </label>
         </fieldset>
@@ -453,38 +443,9 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
             </label>
           </div>
         )}
-        {draft.mode === "direct" && draft.channels.alert && (
-          <div className="ntf-fields">
-            <h4>MOPH Alert (หมอพร้อม รายบุคคล)</h4>
-            <label>
-              <span>client-key</span>
-              <input className="field" type={showSecret ? "text" : "password"} autoComplete="off" value={keys.alertClientKey} onChange={(e) => setKeys({ ...keys, alertClientKey: e.target.value })} />
-            </label>
-            <label>
-              <span>secret-key</span>
-              <input className="field" type={showSecret ? "text" : "password"} autoComplete="off" value={keys.alertSecretKey} onChange={(e) => setKeys({ ...keys, alertSecretKey: e.target.value })} />
-            </label>
-            <label className="wide">
-              <span>เลขบัตรประชาชนผู้รับ (บรรทัดละ 1 คน)</span>
-              <textarea
-                className="field cid-input"
-                rows={3}
-                autoComplete="off"
-                spellCheck={false}
-                style={showSecret ? undefined : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)}
-                value={cidText}
-                onChange={(e) => setCidText(e.target.value)}
-              />
-            </label>
-            <p className="muted small">
-              ถูกต้อง {cids.valid.length} คน{cids.valid.length > 0 ? `: ${cids.valid.map(maskCid).join(", ")}` : ""}
-              {cids.invalid.length > 0 && <span className="err-text"> · เลขไม่ถูกต้อง {cids.invalid.length} รายการ (ตรวจหลักสุดท้าย)</span>}
-              {" "}· ผู้รับต้องเป็นผู้ใช้ LINE OA หมอพร้อม
-            </p>
-          </div>
-        )}
+        {draft.mode === "direct" && draft.channels.alert && <div className="banner warn small">{DIRECT_ALERT_BLOCKED}</div>}
         {draft.mode === "direct" && (
-          <p className="muted small">คีย์และเลขบัตรผู้รับเก็บในเบราว์เซอร์เครื่องนี้เท่านั้น ไม่บันทึกลงฐานข้อมูล — เครื่องอื่นต้องกรอกเอง</p>
+          <p className="muted small">คีย์เก็บในเบราว์เซอร์เครื่องนี้เท่านั้น ไม่บันทึกลงฐานข้อมูล — เครื่องอื่นต้องกรอกเอง</p>
         )}
         {draft.mode !== "off" && (
           <label className="chk small">

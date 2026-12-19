@@ -17,7 +17,9 @@ import type { HosVars } from "./staffStore";
  *
  * วิธีส่ง
  * - "relay"  (แนะนำ): ผ่านตัวกลาง relay/worker.js — คีย์ทั้งหมดและเลขบัตรผู้รับ Alert เก็บเป็น secret ที่ตัวกลาง
- * - "direct": เรียกจากเบราว์เซอร์โดยตรง — คีย์และเลขบัตรผู้รับเก็บเฉพาะในเบราว์เซอร์เครื่องนี้
+ * - "direct": เรียกจากเบราว์เซอร์โดยตรง — ได้เฉพาะ MOPH Notify (คีย์เก็บในเบราว์เซอร์เครื่องนี้)
+ *   MOPH Alert ส่งจากเบราว์เซอร์ไม่ได้: CORS preflight ของ morpromt2c ไม่อนุญาต header client-key / secret-key
+ *   (ตรวจกับเซิร์ฟเวอร์จริง 19 ธ.ค. 2569) — ต้องใช้ตัวกลาง
  * คีย์และเลขบัตรประชาชนไม่ถูกเขียนลงฐานข้อมูล HOSxP
  *
  * ข้อความมีเฉพาะตัวเลขรวมของเวร ไม่มีชื่อ, HN หรือข้อมูลระบุตัวผู้ป่วย
@@ -61,43 +63,13 @@ export const DEFAULT_NOTIFY: NotifyConfig = {
   channels: { notify: true, alert: false },
 };
 
-/** ค่าสำหรับส่งตรงจากเบราว์เซอร์ — เก็บเฉพาะในเครื่องนี้ */
+/** คีย์ MOPH Notify สำหรับส่งตรงจากเบราว์เซอร์ — เก็บเฉพาะในเครื่องนี้ */
 export interface DirectKeys {
-  /** MOPH Notify */
   clientKey: string;
   secretKey: string;
-  /** MOPH Alert */
-  alertClientKey: string;
-  alertSecretKey: string;
-  /** เลขบัตรประชาชนผู้รับ MOPH Alert */
-  alertCids: string[];
 }
 
-export const EMPTY_KEYS: DirectKeys = { clientKey: "", secretKey: "", alertClientKey: "", alertSecretKey: "", alertCids: [] };
-
-/* ---------------- เลขบัตรประชาชน ---------------- */
-
-/** ตรวจเลขบัตรประชาชน 13 หลักพร้อมหลักตรวจสอบ */
-export function validCid(cid: string): boolean {
-  if (!/^\d{13}$/.test(cid)) return false;
-  let sum = 0;
-  for (let i = 0; i < 12; i++) sum += Number(cid[i]) * (13 - i);
-  return (11 - (sum % 11)) % 10 === Number(cid[12]);
-}
-
-/** แยกเลขบัตรจากข้อความ (คั่นด้วยขึ้นบรรทัด, จุลภาค หรือช่องว่าง; ขีดถูกตัดออก) */
-export function parseCids(text: string): { valid: string[]; invalid: string[] } {
-  const parts = text
-    .split(/[\s,;]+/)
-    .map((p) => p.replace(/-/g, ""))
-    .filter(Boolean);
-  const valid = [...new Set(parts.filter(validCid))];
-  const invalid = parts.filter((p) => !validCid(p));
-  return { valid, invalid };
-}
-
-/** แสดงเลขบัตรแบบปิดบางส่วน เช่น 1-2345-xxxxx-xx-1 */
-export const maskCid = (cid: string) => `${cid[0]}-${cid.slice(1, 5)}-xxxxx-xx-${cid[12]}`;
+export const EMPTY_KEYS: DirectKeys = { clientKey: "", secretKey: "" };
 
 /* ---------------- browser-only values ---------------- */
 
@@ -126,20 +98,13 @@ export function getDirectKeys(): DirectKeys {
   try {
     const v = JSON.parse(lsGet(KEYS_LS) ?? "{}");
     const str = (x: unknown) => (typeof x === "string" ? x : "");
-    return {
-      clientKey: str(v.clientKey),
-      secretKey: str(v.secretKey),
-      alertClientKey: str(v.alertClientKey),
-      alertSecretKey: str(v.alertSecretKey),
-      alertCids: Array.isArray(v.alertCids) ? v.alertCids.filter((c: unknown) => typeof c === "string" && validCid(c)) : [],
-    };
+    return { clientKey: str(v.clientKey), secretKey: str(v.secretKey) };
   } catch {
     return { ...EMPTY_KEYS };
   }
 }
 export function setDirectKeys(k: DirectKeys | null) {
-  const empty = !k || (!k.clientKey && !k.secretKey && !k.alertClientKey && !k.alertSecretKey && k.alertCids.length === 0);
-  lsSet(KEYS_LS, empty ? null : JSON.stringify(k));
+  lsSet(KEYS_LS, k && (k.clientKey || k.secretKey) ? JSON.stringify({ clientKey: k.clientKey, secretKey: k.secretKey }) : null);
 }
 
 /** เครื่องนี้เป็นเครื่องที่ส่งอัตโนมัติหรือไม่ (เลือกเพียง 1–2 เครื่องที่เปิดหน้ารายงานค้างไว้) */
@@ -494,14 +459,16 @@ const URL_OK = /^(https:\/\/\S+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\S*)?
 
 export const activeChannels = (c: NotifyConfig) => CHANNELS.filter((ch) => c.channels[ch]);
 
+export const DIRECT_ALERT_BLOCKED =
+  "MOPH Alert ส่งตรงจากเบราว์เซอร์ไม่ได้ (เซิร์ฟเวอร์ MOPH Alert ไม่อนุญาต header client-key/secret-key จากหน้าเว็บ) — ใช้แบบผ่านตัวกลาง";
+
 /** ยังส่งไม่ได้เพราะอะไร (null = พร้อม) */
 export function notifyReady(c: NotifyConfig, keys: DirectKeys = getDirectKeys()): string | null {
   if (c.mode === "off") return "ยังไม่ได้เปิดใช้การแจ้งเตือน";
   if (activeChannels(c).length === 0) return "ยังไม่ได้เลือกช่องทาง (MOPH Notify / MOPH Alert)";
   if (c.mode === "relay") return URL_OK.test(c.url.trim()) ? null : "ยังไม่ได้ตั้ง URL ของตัวกลาง (ต้องเป็น https://)";
-  if (c.channels.notify && (!keys.clientKey || !keys.secretKey)) return "ยังไม่ได้กรอก client-key / secret-key ของ MOPH Notify ในเครื่องนี้";
-  if (c.channels.alert && (!keys.alertClientKey || !keys.alertSecretKey)) return "ยังไม่ได้กรอก client-key / secret-key ของ MOPH Alert ในเครื่องนี้";
-  if (c.channels.alert && keys.alertCids.length === 0) return "ยังไม่ได้กรอกเลขบัตรประชาชนผู้รับ MOPH Alert";
+  if (c.channels.alert) return DIRECT_ALERT_BLOCKED;
+  if (!keys.clientKey || !keys.secretKey) return "ยังไม่ได้กรอก client-key / secret-key ของ MOPH Notify ในเครื่องนี้";
   return null;
 }
 
@@ -542,10 +509,11 @@ export async function sendChannel(c: NotifyConfig, ch: Channel, out: Outgoing, k
     // ตัวกลางเติม cid ผู้รับ Alert เอง (ALERT_CIDS) — เลขบัตรไม่ออกจากเบราว์เซอร์
     body = ch === "alert" ? { messages: out.messages, ...out.alert } : { messages: out.messages };
   } else {
-    url = ch === "alert" ? MOPH_ALERT_URL : MOPH_NOTIFY_URL;
-    headers["client-key"] = (ch === "alert" ? keys.alertClientKey : keys.clientKey).trim();
-    headers["secret-key"] = (ch === "alert" ? keys.alertSecretKey : keys.secretKey).trim();
-    body = ch === "alert" ? { cid: keys.alertCids, messages: out.messages, ...out.alert } : { messages: out.messages };
+    if (ch === "alert") return { ok: false, detail: DIRECT_ALERT_BLOCKED };
+    url = MOPH_NOTIFY_URL;
+    headers["client-key"] = keys.clientKey.trim();
+    headers["secret-key"] = keys.secretKey.trim();
+    body = { messages: out.messages };
   }
   let res: Response;
   try {

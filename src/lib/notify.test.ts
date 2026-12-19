@@ -9,12 +9,9 @@ import {
   MOPH_NOTIFY_URL,
   alertExtras,
   buildOutgoing,
-  maskCid,
-  parseCids,
   readMophResponse,
   relayUrl,
   sendNotify,
-  validCid,
   EMPTY_KEYS,
   type DirectKeys,
   type Outgoing,
@@ -126,24 +123,6 @@ describe("dueShift", () => {
   });
 });
 
-describe("citizen ID", () => {
-  // เลขทดสอบที่หลักตรวจสอบถูกต้อง (ไม่ใช่ของบุคคลจริง)
-  const ok1 = "1101700230708";
-  const ok2 = "3100600445678";
-  it("validates the check digit", () => {
-    expect(validCid(ok1)).toBe(true);
-    expect(validCid(ok2)).toBe(true);
-    expect(validCid("1101700230707")).toBe(false);
-    expect(validCid("123")).toBe(false);
-  });
-  it("parses lists, dashes and duplicates", () => {
-    const r = parseCids(`1-1017-00230-70-8\n${ok2}, ${ok1}\n12345`);
-    expect(r.valid).toEqual([ok1, ok2]);
-    expect(r.invalid).toEqual(["12345"]);
-    expect(maskCid(ok1)).toBe("1-1017-xxxxx-xx-8");
-  });
-});
-
 describe("MOPH Alert content", () => {
   it("builds title/text/html per the 3.1 spec, escaped and without identifiers", () => {
     const a = alertExtras({ ...report, hospitalName: "รพ.<ทดสอบ>" });
@@ -171,7 +150,7 @@ describe("sendNotify", () => {
   afterEach(() => vi.unstubAllGlobals());
   const out: Outgoing = buildOutgoing(report, "text");
   const relay: NotifyConfig = { ...DEFAULT_NOTIFY, mode: "relay", url: "https://r.example/", token: "tok", channels: { notify: true, alert: true } };
-  const keys: DirectKeys = { clientKey: "nc", secretKey: "ns", alertClientKey: "ac", alertSecretKey: "as", alertCids: ["1101700230708"] };
+  const keys: DirectKeys = { clientKey: "nc", secretKey: "ns" };
   const success = () => vi.fn(async () => new Response('{"message":"Success","message_code":200}'));
 
   it("relay: one request per channel, alert without cid", async () => {
@@ -189,21 +168,27 @@ describe("sendNotify", () => {
     expect(relayUrl("https://r.example///", "alert")).toBe("https://r.example/alert");
   });
 
-  it("direct: documented URLs, separate keys, cid for Alert", async () => {
+  it("direct: documented Notify URL with Notify keys", async () => {
     const f = success();
     vi.stubGlobal("fetch", f);
-    await sendNotify({ ...relay, mode: "direct" }, out, keys);
+    const r = await sendNotify({ ...relay, mode: "direct", channels: { notify: true, alert: false } }, out, keys);
+    expect(r.ok).toBe(true);
     const calls = f.mock.calls as unknown as [string, RequestInit][];
+    expect(calls).toHaveLength(1);
     expect(calls[0][0]).toBe(MOPH_NOTIFY_URL);
     expect(MOPH_NOTIFY_URL).toBe("https://morpromt2f.moph.go.th/api/notify/send");
     expect(calls[0][1].headers).toMatchObject({ "client-key": "nc", "secret-key": "ns" });
-    expect(calls[1][0]).toBe(MOPH_ALERT_URL);
+    expect(JSON.parse(String(calls[0][1].body))).toEqual({ messages: out.messages });
+  });
+
+  it("direct: MOPH Alert is refused (its CORS does not allow the key headers)", async () => {
+    const f = success();
+    vi.stubGlobal("fetch", f);
+    const r = await sendNotify({ ...relay, mode: "direct" }, out, keys);
+    expect(r.ok).toBe(false);
+    expect(r.detail).toContain("ตัวกลาง");
+    expect(f).not.toHaveBeenCalled();
     expect(MOPH_ALERT_URL).toBe("https://morpromt2c.moph.go.th/alert/v3.1/messages");
-    expect(calls[1][1].headers).toMatchObject({ "client-key": "ac", "secret-key": "as" });
-    const b = JSON.parse(String(calls[1][1].body));
-    expect(b.cid).toEqual(["1101700230708"]);
-    expect(b.messages).toEqual(out.messages);
-    expect(b.message_html).toBe(out.alert.message_html);
   });
 
   it("reports per-channel results", async () => {
@@ -225,14 +210,14 @@ describe("sendNotify", () => {
     const r = await sendNotify({ ...DEFAULT_NOTIFY, mode: "direct" }, out, keys);
     expect(r.ok).toBe(false);
     expect(r.detail).toContain("CORS");
+    expect(r.results.notify?.ok).toBe(false);
   });
 
   it("refuses when not configured", async () => {
     expect((await sendNotify(DEFAULT_NOTIFY, out)).ok).toBe(false);
     expect((await sendNotify({ ...relay, url: "http://insecure" }, out)).detail).toContain("https");
     expect((await sendNotify({ ...relay, channels: { notify: false, alert: false } }, out)).detail).toContain("ช่องทาง");
-    const direct = { ...relay, mode: "direct" as const };
-    expect((await sendNotify(direct, out, { ...keys, alertCids: [] })).detail).toContain("เลขบัตร");
+    const direct = { ...relay, mode: "direct" as const, channels: { notify: true, alert: false } };
     expect((await sendNotify(direct, out, { ...EMPTY_KEYS })).detail).toContain("MOPH Notify");
   });
 });
