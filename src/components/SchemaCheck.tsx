@@ -24,7 +24,10 @@ const USED: Record<string, string[]> = {
   er_pt_type: ["er_pt_type", "name"],
   er_dch_type: ["er_dch_type", "name"],
   icd101: ["code", "name"],
-  referout: ["vn"],
+  referout: ["vn", "refer_hospcode", "rfrcs", "refer_time"],
+  referin: ["vn", "refer_hospcode"],
+  hospcode: ["hospcode", "name"],
+  rfrcs: ["rfrcs", "name"],
 };
 
 export function SchemaCheck({ ds, lastSql, missing, timeColumns, onTimeConfigChanged }: {

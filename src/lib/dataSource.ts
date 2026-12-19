@@ -15,9 +15,21 @@ import {
   type TimeConfig,
   type TimeKind,
 } from "./erQuery";
+import { isoLocal } from "./dateRange";
+import {
+  buildEmsSql,
+  emsTableOrder,
+  EMS_LIMIT,
+  getEmsConfig,
+  isIdent,
+  looksLikeEmsTable,
+  normalizeEms,
+  resolveEmsColumns,
+  type EmsResult,
+} from "./ems";
 import { normalizeRow } from "./report";
 import type { DateRange, ErVisit, SchemaMap } from "./types";
-import { generateDemoVisits } from "../mock/demoData";
+import { generateDemoEms, generateDemoVisits } from "../mock/demoData";
 
 export interface ConnectionInfo {
   mode: "bms" | "demo";
@@ -69,6 +81,16 @@ export interface ErDataSource {
   inspectSchema(): Promise<SchemaMap>;
   /** ทดสอบรัน SQL แบบอ่านอย่างเดียว */
   runSql(sql: string): Promise<Record<string, unknown>[]>;
+  /** การออก EMS ในช่วงวันที่ (ตามตาราง/คอลัมน์ที่ตั้งค่าไว้) */
+  fetchEms(range: DateRange): Promise<EmsResult>;
+  /** คอลัมน์ของตารางใดก็ได้ (null = ไม่พบ) — ใช้ในหน้าตั้งค่า EMS */
+  describe(table: string): Promise<Set<string> | null>;
+}
+
+/** วันถัดจาก YYYY-MM-DD (ใช้เป็นขอบบนแบบไม่รวม) */
+export function nextDay(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return isoLocal(new Date(y, m - 1, d + 1));
 }
 
 /** แปลง error ของ BMS ให้เป็นข้อความภาษาไทยที่ผู้ใช้เข้าใจ */
@@ -144,6 +166,64 @@ class BmsDataSource implements ErDataSource {
     return { visits, truncated, missing, sql: firstSql, timeColumns };
   }
 
+  private tableCols = new Map<string, Set<string> | null>();
+  private emsTables: string[] | null = null;
+
+  async describe(table: string): Promise<Set<string> | null> {
+    if (!isIdent(table)) return null;
+    if (this.tableCols.has(table)) return this.tableCols.get(table)!;
+    let cols: Set<string> | null = null;
+    try {
+      const c = columnNamesFromDescribe(await this.client.describeTable(table));
+      cols = c.size ? c : null;
+    } catch (e) {
+      if (e instanceof BMSAuthError) throw e;
+    }
+    this.tableCols.set(table, cols);
+    return cols;
+  }
+
+  /** รายชื่อตารางที่ชื่อมีคำว่า ems */
+  private async discoverEmsTables(): Promise<string[]> {
+    if (this.emsTables) return this.emsTables;
+    let names: string[] = [];
+    try {
+      const pg = /postgres/i.test(this.info.databaseType);
+      const rows = await this.runSql(
+        pg
+          ? "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE '%ems%'"
+          : "SHOW TABLES LIKE '%ems%'",
+      );
+      names = rows.map((r) => String(Object.values(r)[0] ?? "").toLowerCase()).filter(looksLikeEmsTable);
+    } catch (e) {
+      if (e instanceof BMSAuthError) throw e;
+    }
+    this.emsTables = names.sort();
+    return this.emsTables;
+  }
+
+  async fetchEms(range: DateRange): Promise<EmsResult> {
+    const cfg = getEmsConfig();
+    const candidates = cfg.table === "none" ? [] : await this.discoverEmsTables();
+    for (const t of emsTableOrder(cfg, candidates)) {
+      const cols = await this.describe(t);
+      if (!cols) continue;
+      const c = resolveEmsColumns(t, cols, cfg);
+      if (!c) continue;
+      const sql = buildEmsSql(c);
+      const res = await this.client.executeQuery(sql, {
+        d1: { value: range.from, value_type: "date" },
+        d3: { value: nextDay(range.to), value_type: "date" },
+      });
+      if (res.MessageCode < 200 || res.MessageCode >= 300) {
+        throw new Error(`ดึงข้อมูล EMS ไม่สำเร็จ (${res.MessageCode}): ${res.Message ?? ""}`);
+      }
+      const rows = res.data ?? [];
+      return { runs: normalizeEms(rows, c), columns: c, sql, truncated: rows.length >= EMS_LIMIT, candidates };
+    }
+    return { runs: [], columns: null, sql: "", truncated: false, candidates };
+  }
+
   async runSql(sql: string): Promise<Record<string, unknown>[]> {
     const res = await this.client.executeQuery(sql);
     if (res.MessageCode < 200 || res.MessageCode >= 300) {
@@ -207,6 +287,17 @@ class DemoDataSource implements ErDataSource {
 
   async inspectSchema(): Promise<SchemaMap> {
     return {};
+  }
+
+  async fetchEms(range: DateRange): Promise<EmsResult> {
+    await new Promise((r) => setTimeout(r, 150));
+    const columns = { table: "ems_regist", date: "ems_date", time: "ems_time", type: "ems_type" };
+    const rows = generateDemoEms(range);
+    return { runs: normalizeEms(rows, columns), columns, sql: "-- โหมดสาธิต", truncated: false, candidates: ["ems_regist"] };
+  }
+
+  async describe(): Promise<Set<string> | null> {
+    return null;
   }
 
   async runSql(): Promise<Record<string, unknown>[]> {

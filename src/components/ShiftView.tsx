@@ -18,6 +18,8 @@ import type { TimeKind } from "../lib/erQuery";
 import { minutesSince, waitState } from "../lib/waitTime";
 import { fmt, pct, useTheme, VBars } from "./charts";
 import { WaitBadge, WaitTimes } from "./WaitTimes";
+import { ShiftStaffCard } from "./Staffing";
+import { emsShift, type EmsRun } from "../lib/ems";
 
 type Filter = "all" | "critical" | "pending" | "overwait" | "admit" | "refer";
 
@@ -48,6 +50,8 @@ export function ShiftView(props: {
   userName: string;
   timeColumns: Record<TimeKind, string | null> | null;
   onConfigureTime?: () => void;
+  /** null = ไม่มีข้อมูล EMS */
+  emsRuns: EmsRun[] | null;
 }) {
   const th = useTheme();
   const { shift: ref } = props;
@@ -75,6 +79,8 @@ export function ShiftView(props: {
     .filter((v) => isPending(v) || isCritical(v) || waitState(v, nowMin).state === "waiting-over")
     // ผู้ที่กำลังรอเกินเกณฑ์ขึ้นก่อน
     .sort((a, b) => Number(waitState(b, nowMin).state === "waiting-over") - Number(waitState(a, nowMin).state === "waiting-over"));
+  const emsCount = props.emsRuns ? props.emsRuns.filter((r) => r.date === ref.date && emsShift(r) === ref.shift).length : null;
+  const referIn = rows.filter((v) => v.refer_in).length;
   const filterTest = FILTERS.find((f) => f.key === filter)!.test;
   const shown = rows.filter(filterTest);
   const now = currentShift();
@@ -154,7 +160,8 @@ export function ShiftView(props: {
             <Big label="วิกฤต / ฉุกเฉิน" sub="ระดับ 1–2" value={critical} tone={critical ? "red" : undefined} foot={pct(critical, rows.length)} onClick={() => setFilter("critical")} />
             <Big label="รอจำหน่าย" sub="ยังไม่บันทึกผล" value={pending.length} tone={pending.length ? "amber" : undefined} onClick={() => setFilter("pending")} />
             <Big label="Admit" value={s.admitted} foot={pct(s.admitted, rows.length)} onClick={() => setFilter("admit")} />
-            <Big label="ส่งต่อ" value={s.referred} foot={pct(s.referred, rows.length)} onClick={() => setFilter("refer")} />
+            <Big label="ส่งต่อ" value={s.referred} foot={`${pct(s.referred, rows.length)} · รับส่งต่อ ${fmt(referIn)}`} onClick={() => setFilter("refer")} />
+            {emsCount !== null && <Big label="ออก EMS" value={emsCount} foot="ครั้งในเวรนี้" />}
             <Big label="เสียชีวิต" value={deaths} tone={deaths ? "red" : undefined} />
           </div>
 
@@ -213,6 +220,11 @@ export function ShiftView(props: {
             </section>
           </div>
 
+          {/* ---------- อัตรากำลัง ---------- */}
+          <div style={{ marginTop: 14 }}>
+            <ShiftStaffCard rows={rows} date={ref.date} shift={ref.shift} emsCount={emsCount} />
+          </div>
+
           {/* ---------- ระยะเวลารอคอย ---------- */}
           <div style={{ marginTop: 14 }}>
             <WaitTimes
@@ -267,7 +279,7 @@ export function ShiftView(props: {
                           <>
                             {v.dch_type_name ?? ""}
                             {v.an && <div className="muted small">AN {v.an}</div>}
-                            {!!v.refer_out && <div className="muted small">ส่งต่อ</div>}
+                            {!!v.refer_out && <div className="muted small">ส่งต่อ{v.refer_hosp_name ? ` → ${v.refer_hosp_name}` : ""}</div>}
                           </>
                         )}
                       </td>

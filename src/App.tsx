@@ -2,18 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrandDeco, ConnectPage } from "./components/ConnectPage";
 import { Overview } from "./components/Overview";
 import { PatientList } from "./components/PatientList";
+import { ReferEms } from "./components/ReferEms";
+import { Staffing } from "./components/Staffing";
 import { SchemaCheck } from "./components/SchemaCheck";
 import { ShiftView } from "./components/ShiftView";
 import { fmt } from "./components/charts";
 import { connectBms, connectDemo, explainError, type ErDataSource, type FetchResult } from "./lib/dataSource";
 import { PRESET_LABEL, presetRange, validRange, type Preset } from "./lib/dateRange";
+import type { EmsResult } from "./lib/ems";
 import { MAX_ROWS } from "./lib/erQuery";
 import { summarize, thaiDate } from "./lib/report";
 import { currentShift, shiftStatus, type ShiftRef } from "./lib/shift";
 import { findSessionId, forgetSessionId, isDemoRequested, rememberSessionId } from "./lib/session";
 import type { DateRange } from "./lib/types";
 
-type Tab = "shift" | "overview" | "list" | "schema";
+type Tab = "shift" | "overview" | "staff" | "refer" | "list" | "schema";
+const RANGE_TABS: Tab[] = ["overview", "staff", "refer", "list"];
 
 export default function App() {
   const [ds, setDs] = useState<ErDataSource | null>(null);
@@ -107,11 +111,47 @@ function useVisits(ds: ErDataSource, range: DateRange, enabled: boolean) {
   return { data: current, loading, progress, error, loadedAt, reload: load };
 }
 
+/** ดึงข้อมูลการออก EMS ตามช่วงวันที่ (ไม่บังคับ — error ไม่กระทบรายงานหลัก) */
+function useEms(ds: ErDataSource, range: DateRange, enabled: boolean) {
+  const [data, setData] = useState<EmsResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const reqId = useRef(0);
+  const key = `${range.from}|${range.to}`;
+  const loadedKey = useRef("");
+
+  const load = useCallback(async () => {
+    const id = ++reqId.current;
+    setLoading(true);
+    setError("");
+    try {
+      const res = await ds.fetchEms(range);
+      if (id !== reqId.current) return;
+      loadedKey.current = key;
+      setData(res);
+    } catch (e) {
+      if (id === reqId.current) {
+        loadedKey.current = key;
+        setData(null);
+        setError(explainError(e));
+      }
+    } finally {
+      if (id === reqId.current) setLoading(false);
+    }
+  }, [ds, key]);
+
+  useEffect(() => {
+    if (enabled && loadedKey.current !== key) void load();
+  }, [enabled, key, load]);
+
+  return { data: loadedKey.current === key ? data : null, loading, error, reload: load };
+}
+
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
 function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
   const [tab, setTab] = useState<Tab>("shift");
-  const isRangeTab = tab === "overview" || tab === "list";
+  const isRangeTab = RANGE_TABS.includes(tab);
 
   /* ---------- รายงานเวร ---------- */
   const [shift, setShiftState] = useState<ShiftRef>(() => currentShift());
@@ -124,6 +164,7 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
   const shiftRange = useMemo(() => ({ from: shift.date, to: shift.date }), [shift.date]);
   const shiftData = useVisits(ds, shiftRange, tab === "shift");
   const shiftActive = shiftStatus(shift) === "active";
+  const shiftEms = useEms(ds, shiftRange, tab === "shift");
 
   // เวรปัจจุบัน: รีเฟรชอัตโนมัติทุก 5 นาที และเลื่อนไปเวรใหม่เองเมื่อหมดเวร
   useEffect(() => {
@@ -132,15 +173,17 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
       const now = currentShift();
       setShiftState((prev) => (prev.date === now.date && prev.shift === now.shift ? prev : now));
       void shiftData.reload();
+      void shiftEms.reload();
     }, AUTO_REFRESH_MS);
     return () => window.clearInterval(t);
-  }, [tab, followNow, shiftData.reload]);
+  }, [tab, followNow, shiftData.reload, shiftEms.reload]);
 
   /* ---------- รายงานช่วงวันที่ ---------- */
   const [preset, setPreset] = useState<Preset>("today");
   const [range, setRange] = useState<DateRange>(() => presetRange("today"));
   const [draft, setDraft] = useState<DateRange>(range);
   const rangeData = useVisits(ds, range, isRangeTab || tab === "schema");
+  const rangeEms = useEms(ds, range, tab === "staff" || tab === "refer");
   const summary = useMemo(
     () => (rangeData.data ? summarize(rangeData.data.visits, range.from, range.to) : null),
     [rangeData.data, range],
@@ -192,6 +235,8 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
         <div className="tabs glass no-print" role="tablist">
           <button className="tab" role="tab" aria-selected={tab === "shift"} onClick={() => setTab("shift")}>รายงานเวร</button>
           <button className="tab" role="tab" aria-selected={tab === "overview"} onClick={() => setTab("overview")}>สรุปตามช่วงวันที่</button>
+          <button className="tab" role="tab" aria-selected={tab === "staff"} onClick={() => setTab("staff")}>อัตรากำลัง / Productivity</button>
+          <button className="tab" role="tab" aria-selected={tab === "refer"} onClick={() => setTab("refer")}>ส่งต่อ / EMS</button>
           <button className="tab" role="tab" aria-selected={tab === "list"} onClick={() => setTab("list")}>
             รายชื่อผู้ป่วย{rangeData.data ? ` (${fmt(rangeData.data.visits.length)})` : ""}
           </button>
@@ -223,7 +268,15 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
               <input type="date" value={draft.to} min={draft.from} onChange={(e) => setDraft({ ...draft, to: e.target.value })} aria-label="ถึงวันที่" />
               <button className="btn primary sm" type="submit" disabled={!validRange(draft)}>แสดง</button>
             </form>
-            <button className="btn sm" onClick={() => rangeData.reload()} disabled={rangeData.loading} title="โหลดข้อมูลใหม่">⟳ รีเฟรช</button>
+            <button
+              className="btn sm"
+              onClick={() => {
+                void rangeData.reload();
+                if (tab === "staff" || tab === "refer") void rangeEms.reload();
+              }}
+              disabled={rangeData.loading}
+              title="โหลดข้อมูลใหม่"
+            >⟳ รีเฟรช</button>
             <button className="btn sm" onClick={() => window.print()}>🖨 พิมพ์</button>
             <span className="range-label">{rangeText}</span>
           </div>
@@ -253,7 +306,11 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
             visits={shiftData.data?.visits ?? null}
             loading={shiftData.loading}
             loadedAt={shiftData.loadedAt}
-            onReload={() => shiftData.reload()}
+            onReload={() => {
+              void shiftData.reload();
+              void shiftEms.reload();
+            }}
+            emsRuns={shiftEms.data?.columns ? shiftEms.data.runs : null}
             autoRefresh={followNow && shiftActive}
             userName={info.userName}
             timeColumns={shiftData.data?.timeColumns ?? null}
@@ -274,7 +331,23 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
           <div className="loading"><div className="spinner" />กำลังดึงข้อมูล… {rangeData.progress ? `${fmt(rangeData.progress)} รายการ` : ""}</div>
         ) : rangeData.data && summary ? (
           <div style={{ opacity: rangeData.loading ? 0.55 : 1, transition: "opacity .2s" }}>
-            {tab === "overview" ? (
+            {tab === "staff" ? (
+              <Staffing visits={rangeData.data.visits} from={range.from} to={range.to} emsRuns={rangeEms.data?.columns ? rangeEms.data.runs : null} />
+            ) : tab === "refer" ? (
+              <ReferEms
+                ds={ds}
+                visits={rangeData.data.visits}
+                from={range.from}
+                to={range.to}
+                ems={rangeEms.data}
+                emsLoading={rangeEms.loading}
+                emsError={rangeEms.error}
+                onEmsConfigChanged={() => {
+                  void rangeEms.reload();
+                  void shiftEms.reload();
+                }}
+              />
+            ) : tab === "overview" ? (
               <Overview
                 s={summary}
                 visits={rangeData.data.visits}

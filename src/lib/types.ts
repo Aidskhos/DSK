@@ -27,6 +27,14 @@ export interface ErVisit {
   an: string | null;
   /** 1 = ส่งต่อ (มีใน referout) */
   refer_out: number;
+  /** ส่งต่อไป: รหัส/ชื่อโรงพยาบาลปลายทาง, เหตุผล, เวลา */
+  refer_hospcode: string | null;
+  refer_hosp_name: string | null;
+  refer_reason: string | null;
+  refer_time: string | null;
+  /** 1 = รับส่งต่อมาจากที่อื่น (มีใน referin) */
+  refer_in: number;
+  referin_hosp_name: string | null;
   /** เวลาเป็นนาทีนับจาก 00:00 ของ vstdate (อาจเกิน 1440 ถ้าข้ามวัน) */
   arrive_min: number | null;
   triage_min: number | null;

@@ -18,6 +18,9 @@ export const ER_TABLES = [
   "er_dch_type",
   "icd101",
   "referout",
+  "referin",
+  "hospcode",
+  "rfrcs",
 ] as const;
 
 export const REQUIRED_TABLES = ["er_regist", "ovst"] as const;
@@ -105,6 +108,9 @@ export interface BuiltQuery {
 }
 
 export class SchemaError extends Error {}
+
+/** ชื่อคอลัมน์รหัสโรงพยาบาลใน referout / referin */
+const REFER_HOSP_COLS = ["refer_hospcode", "hospcode", "refer_hcode", "rfrhosp"];
 
 /**
  * สร้าง SQL ระดับ visit ของผู้ป่วย ER ในช่วงวันที่ (:d1 – :d2)
@@ -214,12 +220,46 @@ export function buildErVisitSql(
     }
   }
 
-  // ส่งต่อ (refer out)
+  // ส่งต่อ (refer out) — ใช้ sub-query ราย vn เพื่อไม่ให้แถวซ้ำเมื่อ 1 visit มีหลายใบส่งต่อ
+  const hospName = has(schema, "hospcode", "hospcode", "name");
   if (has(schema, "referout", "vn")) {
     select.push("CASE WHEN EXISTS (SELECT 1 FROM referout r WHERE r.vn = o.vn) THEN 1 ELSE 0 END AS refer_out");
+    const hc = firstCol(schema, "referout", REFER_HOSP_COLS);
+    pick(hc ? `(SELECT MAX(r.${hc}) FROM referout r WHERE r.vn = o.vn)` : null, "refer_hospcode", "referout.refer_hospcode");
+    pick(
+      hc && hospName ? `(SELECT MAX(h.name) FROM referout r JOIN hospcode h ON h.hospcode = r.${hc} WHERE r.vn = o.vn)` : null,
+      "refer_hosp_name",
+      "ชื่อโรงพยาบาลปลายทาง (hospcode)",
+    );
+    const rc = firstCol(schema, "referout", ["rfrcs", "refer_cause", "rfrcs_id"]);
+    const rcName = rc ? firstCol(schema, "rfrcs", ["name", "rfrcs_name"]) : null;
+    const rcKey = rc ? firstCol(schema, "rfrcs", ["rfrcs", rc]) : null;
+    pick(
+      rc && rcName && rcKey
+        ? `(SELECT MAX(rc.${rcName}) FROM referout r JOIN rfrcs rc ON rc.${rcKey} = r.${rc} WHERE r.vn = o.vn)`
+        : null,
+      "refer_reason",
+      "เหตุผลการส่งต่อ (referout.rfrcs)",
+    );
+    const rt = firstCol(schema, "referout", ["refer_time", "rtime"]);
+    pick(rt ? `(SELECT MAX(r.${rt}) FROM referout r WHERE r.vn = o.vn)` : null, "refer_time", "referout.refer_time");
   } else {
-    select.push("0 AS refer_out");
+    select.push("0 AS refer_out", "NULL AS refer_hospcode", "NULL AS refer_hosp_name", "NULL AS refer_reason", "NULL AS refer_time");
     missing.push("referout");
+  }
+
+  // รับส่งต่อ (refer in)
+  if (has(schema, "referin", "vn")) {
+    select.push("CASE WHEN EXISTS (SELECT 1 FROM referin ri WHERE ri.vn = o.vn) THEN 1 ELSE 0 END AS refer_in");
+    const hc = firstCol(schema, "referin", REFER_HOSP_COLS);
+    pick(
+      hc && hospName ? `(SELECT MAX(h.name) FROM referin ri JOIN hospcode h ON h.hospcode = ri.${hc} WHERE ri.vn = o.vn)` : null,
+      "referin_hosp_name",
+      "ชื่อโรงพยาบาลต้นทาง (referin)",
+    );
+  } else {
+    select.push("0 AS refer_in", "NULL AS referin_hosp_name");
+    missing.push("referin");
   }
 
   const lim = Math.max(1, Math.floor(limit));

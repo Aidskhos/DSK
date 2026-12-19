@@ -82,6 +82,12 @@ export function normalizeRow(r: Record<string, unknown>): ErVisit {
     pdx_name: str(r.pdx_name),
     an: str(r.an),
     refer_out: num(r.refer_out) === 1 ? 1 : 0,
+    refer_hospcode: str(r.refer_hospcode),
+    refer_hosp_name: str(r.refer_hosp_name),
+    refer_reason: str(r.refer_reason),
+    refer_time: normTime(r.refer_time),
+    refer_in: num(r.refer_in) === 1 ? 1 : 0,
+    referin_hosp_name: str(r.referin_hosp_name),
     ...visitMinutes(toMinutes(r.arrive_time, vstdate) ?? fallbackArrive, toMinutes(r.triage_time, vstdate), toMinutes(r.doctor_time, vstdate)),
   };
 }
