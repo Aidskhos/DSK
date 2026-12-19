@@ -6,6 +6,8 @@ import { ReferEms } from "./components/ReferEms";
 import { Staffing } from "./components/Staffing";
 import { SchemaCheck } from "./components/SchemaCheck";
 import { ShiftView } from "./components/ShiftView";
+import { NotifyDialog, NotifySettings, NotifyToast, useAutoNotify, useNotifyConfig } from "./components/Notify";
+import type { NotifyLogEntry } from "./lib/notify";
 import { fmt } from "./components/charts";
 import { connectBms, connectDemo, explainError, type ErDataSource, type FetchResult } from "./lib/dataSource";
 import { PRESET_LABEL, presetRange, validRange, type Preset } from "./lib/dateRange";
@@ -16,7 +18,7 @@ import { currentShift, shiftStatus, type ShiftRef } from "./lib/shift";
 import { findSessionId, forgetSessionId, isDemoRequested, rememberSessionId } from "./lib/session";
 import type { DateRange } from "./lib/types";
 
-type Tab = "shift" | "overview" | "staff" | "refer" | "list" | "schema";
+type Tab = "shift" | "overview" | "staff" | "refer" | "list" | "notify" | "schema";
 const RANGE_TABS: Tab[] = ["overview", "staff", "refer", "list"];
 
 const NAV: { id: Tab; icon: string; label: string; sub: string }[] = [
@@ -25,6 +27,7 @@ const NAV: { id: Tab; icon: string; label: string; sub: string }[] = [
   { id: "staff", icon: "👩‍⚕️", label: "อัตรากำลัง", sub: "Productivity รายเวร" },
   { id: "refer", icon: "🚑", label: "ส่งต่อ / EMS", sub: "Refer in-out · ออกเหตุ" },
   { id: "list", icon: "📋", label: "รายชื่อผู้ป่วย", sub: "ค้นหา · ส่งออก CSV" },
+  { id: "notify", icon: "📣", label: "แจ้งเตือน MOPH", sub: "ส่งสรุปเวรเข้า LINE" },
   { id: "schema", icon: "🛠", label: "ตรวจสอบฐานข้อมูล", sub: "ตาราง · คอลัมน์เวลา" },
 ];
 
@@ -176,6 +179,11 @@ const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
 function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
   const [tab, setTab] = useState<Tab>("shift");
+  const notify = useNotifyConfig(ds);
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [autoEntry, setAutoEntry] = useState<NotifyLogEntry | null>(null);
+  useAutoNotify(ds, notify.cfg, setAutoEntry);
+  const closeToast = useCallback(() => setAutoEntry(null), []);
   const [navCollapsed, setNavCollapsed] = useState(() => readNavCollapsed());
   const toggleNav = () =>
     setNavCollapsed((c) => {
@@ -372,7 +380,10 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
             userName={info.userName}
             timeColumns={shiftData.data?.timeColumns ?? null}
             onConfigureTime={info.mode === "demo" ? undefined : () => setTab("schema")}
+            onNotify={() => setNotifyOpen(true)}
           />
+        ) : tab === "notify" ? (
+          <NotifySettings ds={ds} state={notify} />
         ) : tab === "schema" ? (
           <SchemaCheck
             ds={ds}
@@ -422,6 +433,19 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
         </p>
       </main>
       </div>
+      {notifyOpen && (
+        <NotifyDialog
+          ds={ds}
+          cfg={notify.cfg}
+          shift={shift}
+          onClose={() => setNotifyOpen(false)}
+          onOpenSettings={() => {
+            setNotifyOpen(false);
+            setTab("notify");
+          }}
+        />
+      )}
+      <NotifyToast entry={autoEntry} onClose={closeToast} />
     </>
   );
 }

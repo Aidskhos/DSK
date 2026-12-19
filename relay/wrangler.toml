@@ -1,0 +1,13 @@
+name = "er-notify"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# โดเมนที่เปิดหน้ารายงาน ER (คั่นด้วย ,) — ว่าง = อนุญาตทุกโดเมน (ไม่แนะนำ)
+ALLOWED_ORIGINS = "http://localhost:5173"
+# MOPH_NOTIFY_URL = "https://morpromt2f.moph.go.th/api/notify/send?messages=yes"
+
+# คีย์ใส่เป็น secret (ห้ามใส่ในไฟล์นี้):
+#   npx wrangler secret put MOPH_CLIENT_KEY
+#   npx wrangler secret put MOPH_SECRET_KEY
+#   npx wrangler secret put RELAY_TOKEN

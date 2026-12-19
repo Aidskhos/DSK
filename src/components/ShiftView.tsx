@@ -54,6 +54,8 @@ export function ShiftView(props: {
   /** null = ไม่มีข้อมูล EMS */
   emsRuns: EmsRun[] | null;
   ds: ErDataSource;
+  /** เปิดหน้าต่างส่งสรุปเวรเข้า MOPH Notify */
+  onNotify?: () => void;
 }) {
   const th = useTheme();
   const { shift: ref } = props;
@@ -131,6 +133,9 @@ export function ShiftView(props: {
             <button className="btn" onClick={() => props.onShift(currentShift())}>⟲ เวรปัจจุบัน</button>
           )}
           <button className="btn" onClick={props.onReload} disabled={props.loading}>⟳ รีเฟรช</button>
+          {props.onNotify && (
+            <button className="btn" onClick={props.onNotify} title="ส่งสรุปเวรเข้า LINE ผ่าน MOPH Notify">📣 แจ้งสรุปเวร</button>
+          )}
           <button className="btn primary" onClick={() => window.print()}>🖨 พิมพ์สรุปส่งเวร</button>
         </div>
       </section>

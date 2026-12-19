@@ -28,7 +28,8 @@ import {
   type EmsResult,
 } from "./ems";
 import { normalizeRow } from "./report";
-import { HosxpStaffStore, LocalStaffStore, type StaffStore } from "./staffStore";
+import { HosxpStaffStore, LocalStaffStore, type HosVars, type StaffStore } from "./staffStore";
+import { HosxpNotifyStore, LocalNotifyStore, type NotifyStore } from "./notify";
 import type { DateRange, ErVisit, SchemaMap } from "./types";
 import { generateDemoEms, generateDemoVisits } from "../mock/demoData";
 
@@ -88,6 +89,8 @@ export interface ErDataSource {
   describe(table: string): Promise<Set<string> | null>;
   /** ที่เก็บอัตรากำลังเวร (sys_var ของ HOSxP หรือเบราว์เซอร์) */
   staffStore: StaffStore;
+  /** ค่าตั้งการแจ้งเตือน MOPH Notify */
+  notifyStore: NotifyStore;
 }
 
 /** วันถัดจาก YYYY-MM-DD (ใช้เป็นขอบบนแบบไม่รวม) */
@@ -110,15 +113,18 @@ export function explainError(e: unknown): string {
 class BmsDataSource implements ErDataSource {
   private schema: SchemaMap | null = null;
   staffStore: StaffStore;
+  notifyStore: NotifyStore;
 
   constructor(
     private client: BMSClient,
     public info: ConnectionInfo,
   ) {
-    this.staffStore = new HosxpStaffStore({
+    const vars: HosVars = {
       get: (name) => client.getHosVariable(name),
       set: (name, value) => client.setHosVariable(name, value),
-    });
+    };
+    this.notifyStore = new HosxpNotifyStore(vars);
+    this.staffStore = new HosxpStaffStore(vars);
   }
 
   async inspectSchema(): Promise<SchemaMap> {
@@ -283,6 +289,7 @@ class DemoDataSource implements ErDataSource {
     expiresInSeconds: 36000,
   };
   staffStore: StaffStore = new LocalStaffStore("เบราว์เซอร์เครื่องนี้ (โหมดสาธิต)");
+  notifyStore: NotifyStore = new LocalNotifyStore("เบราว์เซอร์เครื่องนี้ (โหมดสาธิต)");
 
   async fetchVisits(range: DateRange): Promise<FetchResult> {
     await new Promise((r) => setTimeout(r, 250));
