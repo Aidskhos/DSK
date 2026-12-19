@@ -20,6 +20,7 @@ import { fmt, pct, useTheme, VBars } from "./charts";
 import { WaitBadge, WaitTimes } from "./WaitTimes";
 import { ShiftStaffCard } from "./Staffing";
 import { emsShift, type EmsRun } from "../lib/ems";
+import type { ErDataSource } from "../lib/dataSource";
 
 type Filter = "all" | "critical" | "pending" | "overwait" | "admit" | "refer";
 
@@ -52,6 +53,7 @@ export function ShiftView(props: {
   onConfigureTime?: () => void;
   /** null = ไม่มีข้อมูล EMS */
   emsRuns: EmsRun[] | null;
+  ds: ErDataSource;
 }) {
   const th = useTheme();
   const { shift: ref } = props;
@@ -222,7 +224,7 @@ export function ShiftView(props: {
 
           {/* ---------- อัตรากำลัง ---------- */}
           <div style={{ marginTop: 14 }}>
-            <ShiftStaffCard rows={rows} date={ref.date} shift={ref.shift} emsCount={emsCount} />
+            <ShiftStaffCard ds={props.ds} rows={rows} date={ref.date} shift={ref.shift} emsCount={emsCount} reloadKey={props.loadedAt} />
           </div>
 
           {/* ---------- ระยะเวลารอคอย ---------- */}

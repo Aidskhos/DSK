@@ -311,6 +311,7 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
               void shiftEms.reload();
             }}
             emsRuns={shiftEms.data?.columns ? shiftEms.data.runs : null}
+            ds={ds}
             autoRefresh={followNow && shiftActive}
             userName={info.userName}
             timeColumns={shiftData.data?.timeColumns ?? null}
@@ -332,7 +333,7 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
         ) : rangeData.data && summary ? (
           <div style={{ opacity: rangeData.loading ? 0.55 : 1, transition: "opacity .2s" }}>
             {tab === "staff" ? (
-              <Staffing visits={rangeData.data.visits} from={range.from} to={range.to} emsRuns={rangeEms.data?.columns ? rangeEms.data.runs : null} />
+              <Staffing ds={ds} reloadKey={rangeData.loadedAt} visits={rangeData.data.visits} from={range.from} to={range.to} emsRuns={rangeEms.data?.columns ? rangeEms.data.runs : null} />
             ) : tab === "refer" ? (
               <ReferEms
                 ds={ds}

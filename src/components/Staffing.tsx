@@ -1,14 +1,11 @@
 import { useMemo, useState } from "react";
 import { emsShift, type EmsRun } from "../lib/ems";
+import type { ErDataSource } from "../lib/dataSource";
 import {
   computeShift,
   DEFAULT_PROD_SETTINGS,
-  getProdSettings,
-  getStaffMap,
   LEVEL_KEYS,
   productivityTable,
-  setProdSettings,
-  setStaffMap,
   staffKey,
   STATUS_LABEL,
   summarizeProductivity,
@@ -16,12 +13,12 @@ import {
   type ProdSettings,
   type ShiftProductivity,
   type StaffCount,
-  type StaffMap,
 } from "../lib/productivity";
 import { thaiDate, type Shift } from "../lib/report";
 import { SHIFT_INFO, SHIFT_ORDER, shiftStatus } from "../lib/shift";
 import type { ErVisit } from "../lib/types";
 import { fmt } from "./charts";
+import { useStaffing, type StaffingStatus } from "./useStaffing";
 
 const LEVEL_LABEL: Record<LevelKey, string> = {
   "1": "ระดับ 1 วิกฤต",
@@ -35,30 +32,10 @@ const LEVEL_LABEL: Record<LevelKey, string> = {
 const pctText = (p: number | null) => (p === null ? "-" : `${p.toFixed(0)}%`);
 const hrs = (h: number) => (Number.isInteger(h) ? String(h) : h.toFixed(1));
 
-/** ค่าตั้งและจำนวนเจ้าหน้าที่ — ใช้ร่วมกันระหว่างแท็บอัตรากำลังและรายงานเวร */
-function useStaffing() {
-  const [settings, setSettingsState] = useState<ProdSettings>(() => getProdSettings());
-  const [staffMap, setStaffMapState] = useState<StaffMap>(() => getStaffMap());
-  const setSettings = (s: ProdSettings) => {
-    setSettingsState(s);
-    setProdSettings(s);
-  };
-  const setStaff = (date: string, shift: Shift, staff: StaffCount | null) => {
-    // อ่านค่าล่าสุดจาก storage ก่อน เผื่อแก้จากอีกแท็บ
-    const m = { ...getStaffMap(), ...staffMap };
-    const k = staffKey(date, shift);
-    if (staff) m[k] = staff;
-    else delete m[k];
-    setStaffMapState(m);
-    setStaffMap(m);
-  };
-  return { settings, setSettings, staffMap, setStaff };
-}
-
 /* ======================= แท็บอัตรากำลัง ======================= */
 
-export function Staffing(props: { visits: ErVisit[]; from: string; to: string; emsRuns: EmsRun[] | null }) {
-  const { settings, setSettings, staffMap, setStaff } = useStaffing();
+export function Staffing(props: { ds: ErDataSource; visits: ErVisit[]; from: string; to: string; emsRuns: EmsRun[] | null; reloadKey?: unknown }) {
+  const { settings, setSettings, staffMap, setStaff, status, localCount, migrateLocal } = useStaffing(props.ds, props.from, props.to, props.reloadKey);
   const [page, setPage] = useState(0);
 
   const rows = useMemo(
@@ -120,11 +97,13 @@ export function Staffing(props: { visits: ErVisit[]; from: string; to: string; e
         <div className="card-head">
           <h3>อัตรากำลังรายเวร</h3>
           <span className="sub">กรอกจำนวนเจ้าหน้าที่จริงของแต่ละเวร — ช่องสีจาง = ใช้จำนวนปกติของเวร</span>
-          <div className="right no-print">
+          <div className="right no-print" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <SaveState status={status} />
             <button className="btn sm" onClick={() => downloadCsv(rows, emsBy, settings)} disabled={!rows.length}>⬇ CSV</button>
           </div>
         </div>
-        <div className="table-wrap">
+        <StoreBanner status={status} localCount={localCount} onMigrate={migrateLocal} />
+        <div className="table-wrap" style={{ opacity: status.loading ? 0.6 : 1 }}>
           <table className="data staff-table">
             <thead>
               <tr>
@@ -190,7 +169,7 @@ export function Staffing(props: { visits: ErVisit[]; from: string; to: string; e
           </div>
         )}
         <p className="muted small" style={{ marginBottom: 0 }}>
-          จำนวนเจ้าหน้าที่บันทึกไว้ในเบราว์เซอร์เครื่องนี้ (HOSxP ไม่มีตารางอัตรากำลังเวร) — ใช้ปุ่ม CSV เพื่อเก็บหรือส่งต่อ ·
+          ที่เก็บข้อมูล: {status.where} · ปุ่ม CSV ใช้เก็บสำเนาหรือส่งต่อ ·
           ผู้ป่วยนับตามเวลาลงทะเบียน (ovst.vsttime) · NA ไม่นับใน Productivity
         </p>
       </section>
@@ -202,8 +181,8 @@ export function Staffing(props: { visits: ErVisit[]; from: string; to: string; e
 
 /* ======================= การ์ดในรายงานเวร ======================= */
 
-export function ShiftStaffCard(props: { rows: ErVisit[]; date: string; shift: Shift; emsCount: number | null }) {
-  const { settings, staffMap, setStaff } = useStaffing();
+export function ShiftStaffCard(props: { ds: ErDataSource; rows: ErVisit[]; date: string; shift: Shift; emsCount: number | null; reloadKey?: unknown }) {
+  const { settings, staffMap, setStaff, status } = useStaffing(props.ds, props.date, props.date, props.reloadKey);
   const k = staffKey(props.date, props.shift);
   const rec = staffMap[k];
   const r = computeShift(props.rows, props.date, props.shift, rec ?? settings.defaults[props.shift], !!rec, settings);
@@ -213,7 +192,9 @@ export function ShiftStaffCard(props: { rows: ErVisit[]; date: string; shift: Sh
       <div className="card-head">
         <h3>อัตรากำลังและ Productivity เวรนี้</h3>
         <span className="sub">{rec ? "บันทึกแล้ว" : "ใช้จำนวนปกติของเวร — แก้ตัวเลขเพื่อบันทึก"}</span>
+        <div className="right no-print"><SaveState status={status} /></div>
       </div>
+      {status.error && <div className="banner err small no-print">{status.error}</div>}
       <div className="staff-row">
         {(["rn", "pn", "na"] as (keyof StaffCount)[]).map((f) => (
           <label key={f} className="staff-field">
@@ -247,6 +228,45 @@ export function ShiftStaffCard(props: { rows: ErVisit[]; date: string; shift: Sh
 }
 
 /* ======================= ส่วนย่อย ======================= */
+
+function SaveState({ status }: { status: StaffingStatus }) {
+  const icon = status.kind === "hosxp" ? "☁" : "💻";
+  const text = status.loading
+    ? "กำลังโหลด…"
+    : status.saving
+      ? "กำลังบันทึก…"
+      : status.savedAt
+        ? `บันทึกแล้ว ${status.savedAt.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}`
+        : status.kind === "hosxp"
+          ? "ใช้ร่วมกันทุกเครื่อง"
+          : "เก็บในเครื่องนี้";
+  return (
+    <span className={`save-state ${status.kind} ${status.error ? "err" : ""}`} title={status.where}>
+      <span aria-hidden="true">{icon}</span> {text}
+    </span>
+  );
+}
+
+function StoreBanner(p: { status: StaffingStatus; localCount: number; onMigrate: () => void }) {
+  const { status } = p;
+  return (
+    <>
+      {status.error && <div className="banner err small no-print">{status.error}</div>}
+      {status.fellBack && (
+        <div className="banner warn small no-print">
+          ตอนนี้ตัวเลขเก็บในเบราว์เซอร์เครื่องนี้เท่านั้น เครื่องอื่นจะไม่เห็น — ตรวจสิทธิ์ผู้ใช้ HOSxP ในการอ่าน/ตั้งค่าตัวแปรระบบ (sys_var) แล้วเปิดรายงานใหม่
+        </div>
+      )}
+      {p.localCount > 0 && status.kind === "hosxp" && (
+        <div className="banner info small no-print">
+          เครื่องนี้มีอัตรากำลังที่บันทึกไว้ก่อนหน้า {fmt(p.localCount)} เวร (เก็บในเบราว์เซอร์){" "}
+          <button className="btn sm" onClick={p.onMigrate} disabled={status.saving}>ย้ายขึ้นฐานข้อมูลกลาง</button>
+          <span className="muted"> (ทับค่าของเวรเดียวกันในฐานข้อมูล)</span>
+        </div>
+      )}
+    </>
+  );
+}
 
 function StaffInput(p: { value: number; isDefault: boolean; label: string; onChange: (v: number) => void; big?: boolean }) {
   return (
