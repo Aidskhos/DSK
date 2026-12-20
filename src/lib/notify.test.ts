@@ -86,6 +86,11 @@ describe("messages", () => {
     expect(json).not.toContain("สมชาย");
     expect(json).not.toContain("000123");
     expect(json).not.toMatch(/"text":""/);
+    const header = (f.contents as { header: Record<string, unknown> }).header;
+    expect(header.background).toMatchObject({ type: "linearGradient", startColor: "#7F1D3A", endColor: "#C2452D" });
+    expect(json).toContain("https://erpdsk.ai-dskhos.workers.dev/Assets/dsk-logo-square.png");
+    // adjustMode ใช้ได้เฉพาะข้อความที่ไม่ตัดบรรทัด (ข้อกำหนดของ LINE Flex)
+    expect(json).not.toMatch(/"wrap":true[^{}]*"adjustMode"|"adjustMode"[^{}]*"wrap":true/);
   });
 });
 

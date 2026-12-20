@@ -314,6 +314,88 @@ export function textMessage(r: ShiftReport): string {
 type Flex = Record<string, unknown>;
 const txt = (text: string, extra: Flex = {}): Flex => ({ type: "text", text: text || " ", wrap: true, ...extra });
 
+/** โลโก้บนหัวการ์ด — LINE ต้องใช้รูปจาก URL สาธารณะ (https, PNG/JPEG) */
+export const FLEX_LOGO_URL = "https://erpdsk.ai-dskhos.workers.dev/Assets/dsk-logo-square.png";
+
+/** สีหัวการ์ด: ไล่จากแดงเลือดหมูไปแดงส้ม (โทนเดียวกับการ์ดแจ้งเตือนของระบบ ERP) */
+export const FLEX_HEADER = { start: "#7F1D3A", center: "#9E2236", end: "#C2452D", title: "#FFF4D6", sub: "#FBD5DD" };
+
+const circle = (size: number, pos: Flex): Flex => ({
+  type: "box",
+  layout: "vertical",
+  position: "absolute",
+  width: `${size}px`,
+  height: `${size}px`,
+  cornerRadius: `${size / 2}px`,
+  backgroundColor: "#FFFFFF14",
+  contents: [],
+  ...pos,
+});
+
+/** หัวการ์ด: พื้นไล่สี + วงกลมตกแต่ง, โลโก้, ชื่อหน่วยงาน, ป้ายวันที่ และหัวข้อตัวใหญ่ */
+function flexHeader(r: ShiftReport): Flex {
+  const h = FLEX_HEADER;
+  return {
+    type: "box",
+    layout: "vertical",
+    paddingAll: "18px",
+    paddingBottom: "20px",
+    background: { type: "linearGradient", angle: "135deg", startColor: h.start, centerColor: h.center, endColor: h.end },
+    contents: [
+      circle(170, { offsetTop: "-70px", offsetEnd: "-50px" }),
+      circle(130, { offsetBottom: "-80px", offsetStart: "150px" }),
+      {
+        type: "box",
+        layout: "horizontal",
+        spacing: "md",
+        contents: [
+          {
+            type: "box",
+            layout: "vertical",
+            width: "52px",
+            height: "52px",
+            cornerRadius: "14px",
+            backgroundColor: "#FFF6E6",
+            paddingAll: "7px",
+            flex: 0,
+            contents: [{ type: "image", url: FLEX_LOGO_URL, size: "full", aspectMode: "fit", aspectRatio: "1:1" }],
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            justifyContent: "center",
+            contents: [
+              txt(`ER ${r.hospitalName}`, { color: "#FFFFFF", weight: "bold", size: "md", wrap: false, adjustMode: "shrink-to-fit" }),
+              txt("ระบบรายงานห้องฉุกเฉิน", { color: h.sub, size: "xs", wrap: false }),
+            ],
+          },
+        ],
+      },
+      {
+        type: "box",
+        layout: "vertical",
+        position: "absolute",
+        offsetTop: "12px",
+        offsetEnd: "12px",
+        paddingStart: "10px",
+        paddingEnd: "10px",
+        paddingTop: "3px",
+        paddingBottom: "3px",
+        cornerRadius: "12px",
+        backgroundColor: "#FFFFFF2E",
+        borderColor: "#FFFFFF66",
+        borderWidth: "1px",
+        contents: [txt(thaiDate(r.ref.date), { color: "#FFFFFF", size: "xxs", weight: "bold", wrap: false })],
+      },
+      txt(`สรุป${SHIFT_INFO[r.ref.shift].name}`, { color: h.title, weight: "bold", size: "xl", margin: "lg" }),
+      txt(
+        `${SHIFT_INFO[r.ref.shift].time} น.` + (r.partial ? ` · ข้อมูลระหว่างเวร ณ ${timeText(r.generatedAt)}` : ""),
+        { color: h.sub, size: "xs" },
+      ),
+    ],
+  };
+}
+
 export function flexMessage(r: ShiftReport): Flex {
   const levels = ["1", "2", "3", "4", "5", "?"]
     .filter((k) => k !== "?" || r.byLevel["?"] > 0)
@@ -345,17 +427,7 @@ export function flexMessage(r: ShiftReport): Flex {
     contents: {
       type: "bubble",
       size: "mega",
-      header: {
-        type: "box",
-        layout: "vertical",
-        backgroundColor: "#A3114F",
-        paddingAll: "16px",
-        contents: [
-          txt(`📋 ${reportHeadline(r)}`, { color: "#FFFFFF", weight: "bold", size: "md" }),
-          txt(`${SHIFT_INFO[r.ref.shift].time} น. · ${r.hospitalName}`, { color: "#FBCB3B", size: "xs" }),
-          ...(r.partial ? [txt(`ข้อมูลระหว่างเวร ณ ${timeText(r.generatedAt)}`, { color: "#FCE7F2", size: "xxs" })] : []),
-        ],
-      },
+      header: flexHeader(r),
       body: {
         type: "box",
         layout: "vertical",

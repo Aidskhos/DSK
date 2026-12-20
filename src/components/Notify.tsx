@@ -116,13 +116,22 @@ export function NotifyPreview({ report, format }: { report: ShiftReport; format:
     <div className="lf-chat">
       <div className="lf-card">
         <div className="lf-head">
-          <div className="lf-title">📋 {reportHeadline(report)}</div>
-          <div className="lf-sub">{SHIFT_INFO[report.ref.shift].time} น. · {report.hospitalName}</div>
-          {report.partial && (
-            <div className="lf-partial">
-              ข้อมูลระหว่างเวร ณ {report.generatedAt.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} น.
-            </div>
-          )}
+          <span className="lf-orb a" aria-hidden="true" />
+          <span className="lf-orb b" aria-hidden="true" />
+          <span className="lf-date">{thaiDate(report.ref.date)}</span>
+          <div className="lf-brand">
+            <span className="lf-logo"><img src="./dsk-logo.png" alt="" /></span>
+            <span>
+              <b>ER {report.hospitalName}</b>
+              <small>ระบบรายงานห้องฉุกเฉิน</small>
+            </span>
+          </div>
+          <div className="lf-title">สรุป{SHIFT_INFO[report.ref.shift].name}</div>
+          <div className="lf-sub">
+            {SHIFT_INFO[report.ref.shift].time} น.
+            {report.partial &&
+              ` · ข้อมูลระหว่างเวร ณ ${report.generatedAt.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} น.`}
+          </div>
         </div>
         <div className="lf-body">
           <div className="lf-big">
