@@ -51,6 +51,8 @@ export interface NotifyConfig {
   delayMin: number;
   /** ช่องทางที่ส่ง: กลุ่ม LINE (Notify) และ/หรือรายบุคคลในหมอพร้อม (Alert) */
   channels: Record<Channel, boolean>;
+  /** ลิงก์หน้ารายงาน ER สำหรับปุ่ม "เปิดหน้ารายงาน ER" บนการ์ด (ว่าง = ไม่มีปุ่ม) */
+  link: string;
 }
 
 export const DEFAULT_NOTIFY: NotifyConfig = {
@@ -61,7 +63,34 @@ export const DEFAULT_NOTIFY: NotifyConfig = {
   auto: false,
   delayMin: 15,
   channels: { notify: true, alert: false },
+  link: "",
 };
+
+/* ---------------- ลิงก์เปิดหน้ารายงาน ---------------- */
+
+/** พารามิเตอร์ใน URL ที่บอกให้หน้ารายงานเปิดเวรที่ส่งมา เช่น ?shift=2026-12-18.morning */
+export const SHIFT_PARAM = "shift";
+
+export const validLink = (u: string) => /^https:\/\/[^\s"'<>]+$/i.test(u.trim());
+
+/** ลิงก์ของเวรนั้น ๆ (null = ไม่ได้ตั้งลิงก์ หรือลิงก์ไม่ถูกต้อง) */
+export function shiftLink(base: string, ref: ShiftRef): string | null {
+  if (!validLink(base)) return null;
+  try {
+    const u = new URL(base.trim());
+    u.searchParams.set(SHIFT_PARAM, `${ref.date}.${ref.shift}`);
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** อ่านเวรจาก URL ของหน้ารายงาน (ใช้ตอนเปิดจากปุ่มบนการ์ด) */
+export function shiftFromSearch(search: string): ShiftRef | null {
+  const v = new URLSearchParams(search).get(SHIFT_PARAM);
+  const m = v?.match(/^(\d{4}-\d{2}-\d{2})\.(night|morning|afternoon)$/);
+  return m ? { date: m[1], shift: m[2] as ShiftRef["shift"] } : null;
+}
 
 /** คีย์ MOPH Notify สำหรับส่งตรงจากเบราว์เซอร์ — เก็บเฉพาะในเครื่องนี้ */
 export interface DirectKeys {
@@ -136,6 +165,7 @@ export const NOTIFY_CFG_VAR = "ERRPT_NTF_CFG";
 export const NOTIFY_URL_VAR = "ERRPT_NTF_URL";
 export const NOTIFY_TOKEN_VAR = "ERRPT_NTF_TOK";
 export const NOTIFY_SENT_VAR = "ERRPT_NTF_SENT";
+export const NOTIFY_LINK_VAR = "ERRPT_NTF_LINK";
 
 const MODES: NotifyMode[] = ["off", "relay", "direct"];
 
@@ -145,9 +175,9 @@ export function encodeNotifyCfg(c: NotifyConfig): string {
   return ["2", c.mode, c.format, c.auto ? "1" : "0", String(c.delayMin), ch || "-"].join("|");
 }
 
-export function decodeNotifyCfg(v: string, url = "", token = ""): NotifyConfig {
+export function decodeNotifyCfg(v: string, url = "", token = "", link = ""): NotifyConfig {
   const p = (v ?? "").split("|");
-  if (p[0] !== "1" && p[0] !== "2") return { ...DEFAULT_NOTIFY, url, token };
+  if (p[0] !== "1" && p[0] !== "2") return { ...DEFAULT_NOTIFY, url, token, link };
   const delay = Number(p[4]);
   const ch = p[0] === "1" ? "n" : (p[5] ?? "");
   return {
@@ -158,6 +188,7 @@ export function decodeNotifyCfg(v: string, url = "", token = ""): NotifyConfig {
     url,
     token,
     channels: { notify: ch.includes("n"), alert: ch.includes("a") },
+    link,
   };
 }
 
@@ -176,18 +207,20 @@ export class HosxpNotifyStore implements NotifyStore {
   where = "ฐานข้อมูล HOSxP (sys_var) — ทุกเครื่องใช้ค่าเดียวกัน";
   constructor(private vars: HosVars) {}
   async load() {
-    const [cfg, url, token] = await Promise.all([
+    const [cfg, url, token, link] = await Promise.all([
       this.vars.get(NOTIFY_CFG_VAR),
       this.vars.get(NOTIFY_URL_VAR),
       this.vars.get(NOTIFY_TOKEN_VAR),
+      this.vars.get(NOTIFY_LINK_VAR),
     ]);
-    return decodeNotifyCfg(cfg, url, token);
+    return decodeNotifyCfg(cfg, url, token, link);
   }
   async save(c: NotifyConfig) {
     for (const [name, value] of [
       [NOTIFY_CFG_VAR, encodeNotifyCfg(c)],
       [NOTIFY_URL_VAR, c.url.trim()],
       [NOTIFY_TOKEN_VAR, c.token.trim()],
+      [NOTIFY_LINK_VAR, c.link.trim()],
     ] as const) {
       if ((await this.vars.get(name)) === value) continue;
       await this.vars.set(name, value);
@@ -295,7 +328,7 @@ export function reportLines(r: ShiftReport): ReportLine[] {
   return out;
 }
 
-export function textMessage(r: ShiftReport): string {
+export function textMessage(r: ShiftReport, link: string | null = null): string {
   const lv = ["1", "2", "3", "4", "5"].map((k) => `${TRIAGE_COLOR[k].dot}${r.byLevel[k]}`).join(" ");
   const lines = [
     `📋 ${reportHeadline(r)}`,
@@ -306,6 +339,7 @@ export function textMessage(r: ShiftReport): string {
     `${lv}${r.byLevel["?"] ? ` · ไม่ระบุ ${r.byLevel["?"]}` : ""}`,
     ...reportLines(r).map((l) => `${l.icon} ${l.label}: ${l.value}`),
     "",
+    ...(link ? [`🔗 เปิดหน้ารายงาน ER: ${link}`] : []),
     `ส่งโดย ${r.sender} · ${timeText(r.generatedAt)}`,
   ];
   return lines.join("\n");
@@ -396,7 +430,10 @@ function flexHeader(r: ShiftReport): Flex {
   };
 }
 
-export function flexMessage(r: ShiftReport): Flex {
+/** สีปุ่มบนการ์ด (ชมพูเข้มแบบปุ่ม "เปิดในระบบ ERP") */
+export const FLEX_BUTTON_COLOR = "#B02A5B";
+
+export function flexMessage(r: ShiftReport, link: string | null = null): Flex {
   const levels = ["1", "2", "3", "4", "5", "?"]
     .filter((k) => k !== "?" || r.byLevel["?"] > 0)
     .map((k) => ({
@@ -450,14 +487,28 @@ export function flexMessage(r: ShiftReport): Flex {
       footer: {
         type: "box",
         layout: "vertical",
-        contents: [txt(`ส่งโดย ${r.sender} · ${timeText(r.generatedAt)} · รายงาน ER`, { size: "xxs", color: "#94A3B8", align: "center" })],
+        spacing: "md",
+        contents: [
+          txt(`ส่งโดย ${r.sender} · ${timeText(r.generatedAt)} · รายงาน ER`, { size: "xxs", color: "#94A3B8", align: "center" }),
+          ...(link
+            ? [
+                {
+                  type: "button",
+                  style: "primary",
+                  color: FLEX_BUTTON_COLOR,
+                  height: "md",
+                  action: { type: "uri", label: "เปิดหน้ารายงาน ER", uri: link },
+                },
+              ]
+            : []),
+        ],
       },
     },
   };
 }
 
-export function buildMessages(r: ShiftReport, format: NotifyFormat): Flex[] {
-  return format === "flex" ? [flexMessage(r)] : [{ type: "text", text: textMessage(r) }];
+export function buildMessages(r: ShiftReport, format: NotifyFormat, link: string | null = null): Flex[] {
+  return format === "flex" ? [flexMessage(r, link)] : [{ type: "text", text: textMessage(r, link) }];
 }
 
 /* ---------------- MOPH Alert (หมอพร้อม) ---------------- */
@@ -474,7 +525,7 @@ export interface AlertExtras {
 
 const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export function alertExtras(r: ShiftReport): AlertExtras {
+export function alertExtras(r: ShiftReport, link: string | null = null): AlertExtras {
   const lv = ["1", "2", "3", "4", "5"].map((k) => `ระดับ ${k}: ${r.byLevel[k]}`).join(" · ");
   const rows = reportLines(r).map((l) => `${escHtml(l.label)}: <strong>${escHtml(l.value)}</strong>`);
   const html =
@@ -483,6 +534,7 @@ export function alertExtras(r: ShiftReport): AlertExtras {
     (r.partial ? `${escHtml(`(ข้อมูลระหว่างเวร ณ ${timeText(r.generatedAt)})`)}<br>` : "") +
     `<br>ผู้ป่วย <strong>${r.patients}</strong> ราย<br>${escHtml(lv)}${r.byLevel["?"] ? ` · ไม่ระบุ: ${r.byLevel["?"]}` : ""}<br><br>` +
     rows.join("<br>") +
+    (link ? `<br><br><a href="${escHtml(link)}">เปิดหน้ารายงาน ER</a>` : "") +
     `<br><br><small>ส่งโดย ${escHtml(r.sender)} · ${escHtml(timeText(r.generatedAt))} · รายงาน ER</small></div>`;
   return {
     message_title: `ER ${r.hospitalName}: ${reportHeadline(r)}`.slice(0, 100),
@@ -498,8 +550,10 @@ export interface Outgoing {
   alert: AlertExtras;
 }
 
-export function buildOutgoing(r: ShiftReport, format: NotifyFormat): Outgoing {
-  return { messages: buildMessages(r, format), alert: alertExtras(r) };
+/** link = ลิงก์หน้ารายงานจากค่าตั้ง (ระบบเติมเวรที่ส่งต่อท้ายให้) */
+export function buildOutgoing(r: ShiftReport, format: NotifyFormat, link = ""): Outgoing {
+  const l = shiftLink(link, r.ref);
+  return { messages: buildMessages(r, format, l), alert: alertExtras(r, l) };
 }
 
 export function testOutgoing(hospital: string, now = new Date()): Outgoing {

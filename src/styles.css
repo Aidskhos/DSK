@@ -763,3 +763,13 @@ table.data tr.pending td:first-child { box-shadow: inset 4px 0 0 var(--secondary
 .mp-item > span:last-child { display: flex; flex-direction: column; }
 .mp-ic { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: #ccfbf1; flex: none; }
 .mp-html { margin: 10px; padding: 12px 14px; background: #fff; border-radius: 12px; font-size: 13px; line-height: 1.6; color: var(--slate-800); }
+.ntf-link { margin-top: 10px; }
+.ntf-link .wide { grid-column: 1 / -1; }
+.ntf-link-row { display: flex; gap: 8px; align-items: center; }
+.ntf-link-row .field { flex: 1; }
+.warn-text { color: var(--warn-ink); font-weight: 600; }
+.lf-foot .lf-button {
+  display: block; margin: 10px 4px 4px; padding: 10px; border-radius: 10px; background: #b02a5b; color: #fff;
+  font-size: 13.5px; font-weight: 700; text-decoration: none;
+}
+.lf-foot .lf-button:hover { background: #962149; }

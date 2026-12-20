@@ -12,6 +12,8 @@ import {
   readMophResponse,
   relayUrl,
   sendNotify,
+  shiftFromSearch,
+  shiftLink,
   EMPTY_KEYS,
   type DirectKeys,
   type Outgoing,
@@ -99,10 +101,10 @@ describe("config encoding", () => {
   it("round-trips with channels", () => {
     const c: NotifyConfig = {
       mode: "relay", url: "https://x.workers.dev", token: "t", format: "text", auto: true, delayMin: 20,
-      channels: { notify: true, alert: true },
+      channels: { notify: true, alert: true }, link: "https://er.example/app",
     };
     expect(encodeNotifyCfg(c)).toBe("2|relay|text|1|20|na");
-    expect(decodeNotifyCfg(encodeNotifyCfg(c), c.url, c.token)).toEqual(c);
+    expect(decodeNotifyCfg(encodeNotifyCfg(c), c.url, c.token, c.link)).toEqual(c);
     expect(decodeNotifyCfg(encodeNotifyCfg({ ...c, channels: { notify: false, alert: true } })).channels).toEqual({ notify: false, alert: true });
     expect(decodeNotifyCfg("")).toEqual(DEFAULT_NOTIFY);
   });
@@ -112,8 +114,9 @@ describe("config encoding", () => {
   it("stores in sys_var and verifies", async () => {
     const mem = new Map<string, string>();
     const store = new HosxpNotifyStore({ get: async (n) => mem.get(n) ?? "", set: async (n, v) => void mem.set(n, v) });
-    const c: NotifyConfig = { ...DEFAULT_NOTIFY, mode: "relay", url: "https://r.example", token: "abc" };
+    const c: NotifyConfig = { ...DEFAULT_NOTIFY, mode: "relay", url: "https://r.example", token: "abc", link: "https://er.example/" };
     await store.save(c);
+    expect(mem.get("ERRPT_NTF_LINK")).toBe("https://er.example/");
     expect(mem.get("ERRPT_NTF_CFG")).toBe("2|relay|flex|0|15|n");
     expect(await store.load()).toEqual(c);
   });
@@ -125,6 +128,29 @@ describe("dueShift", () => {
     expect(dueShift(new Date(2026, 11, 19, 8, 15), 15)).toEqual({ date: "2026-12-19", shift: "night" });
     expect(dueShift(new Date(2026, 11, 19, 0, 30), 15)).toEqual({ date: "2026-12-18", shift: "afternoon" });
     expect(shiftCode({ date: "2026-12-18", shift: "afternoon" }) < shiftCode({ date: "2026-12-19", shift: "night" })).toBe(true);
+  });
+});
+
+describe("open-report button", () => {
+  const ref = { date: "2026-12-18", shift: "morning" as const };
+  it("adds the shift to the link and reads it back", () => {
+    expect(shiftLink("https://er.example/app?x=1", ref)).toBe("https://er.example/app?x=1&shift=2026-12-18.morning");
+    expect(shiftLink("", ref)).toBeNull();
+    expect(shiftLink("http://er.example", ref)).toBeNull();
+    expect(shiftLink("javascript:alert(1)", ref)).toBeNull();
+    expect(shiftFromSearch("?bms-session-id=x&shift=2026-12-18.morning")).toEqual(ref);
+    expect(shiftFromSearch("?shift=2026-12-18.evening")).toBeNull();
+  });
+  it("puts a uri button in the Flex footer, a link in text and Alert HTML", () => {
+    const out = buildOutgoing(report, "flex", "https://er.example/");
+    const footer = JSON.stringify((out.messages[0].contents as { footer: unknown }).footer);
+    expect(footer).toContain('"type":"button"');
+    expect(footer).toContain('"uri":"https://er.example/?shift=2026-12-18.morning"');
+    expect(footer).toContain("เปิดหน้ารายงาน ER");
+    expect(out.alert.message_html).toContain('<a href="https://er.example/?shift=2026-12-18.morning">');
+    const text = buildOutgoing(report, "text", "https://er.example/").messages[0].text as string;
+    expect(text).toContain("https://er.example/?shift=2026-12-18.morning");
+    expect(JSON.stringify(buildOutgoing(report, "flex", "").messages)).not.toContain('"button"');
   });
 });
 

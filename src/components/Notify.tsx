@@ -14,6 +14,8 @@ import {
   isAutoHost,
   DIRECT_ALERT_BLOCKED,
   notifyReady,
+  shiftLink,
+  validLink,
   reportHeadline,
   reportLines,
   sendNotify,
@@ -103,11 +105,12 @@ export function useAutoNotify(ds: ErDataSource, cfg: NotifyConfig, onSent: (e: N
 
 const LV_CLASS: Record<string, string> = { "1": "l1", "2": "l2", "3": "l3", "4": "l4", "5": "l5", "?": "lu" };
 
-export function NotifyPreview({ report, format }: { report: ShiftReport; format: NotifyFormat }) {
+export function NotifyPreview({ report, format, link = "" }: { report: ShiftReport; format: NotifyFormat; link?: string }) {
+  const url = shiftLink(link, report.ref);
   if (format === "text") {
     return (
       <div className="lf-chat">
-        <div className="lf-bubble-text">{textMessage(report)}</div>
+        <div className="lf-bubble-text">{textMessage(report, url)}</div>
       </div>
     );
   }
@@ -159,6 +162,9 @@ export function NotifyPreview({ report, format }: { report: ShiftReport; format:
         </div>
         <div className="lf-foot">
           ส่งโดย {report.sender} · {report.generatedAt.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} น. · รายงาน ER
+          {url && (
+            <a className="lf-button" href={url} target="_blank" rel="noreferrer">เปิดหน้ารายงาน ER</a>
+          )}
         </div>
       </div>
     </div>
@@ -166,8 +172,8 @@ export function NotifyPreview({ report, format }: { report: ShiftReport; format:
 }
 
 /** ตัวอย่างกล่องข้อความในแอปหมอพร้อม (MOPH Alert: message_title / message_text / message_html) */
-export function AlertInboxPreview({ report }: { report: ShiftReport }) {
-  const a = alertExtras(report);
+export function AlertInboxPreview({ report, link = "" }: { report: ShiftReport; link?: string }) {
+  const a = alertExtras(report, shiftLink(link, report.ref));
   return (
     <div className="mp-inbox">
       <div className="mp-bar">กล่องข้อความ · หมอพร้อม</div>
@@ -244,7 +250,7 @@ export function NotifyDialog(props: {
     if (!report) return;
     setSending(true);
     setResult(null);
-    const res = await sendNotify(cfg, buildOutgoing(report, format));
+    const res = await sendNotify(cfg, buildOutgoing(report, format, cfg.link));
     addNotifyLog({ at: new Date().toISOString(), shift: reportHeadline(report), ok: res.ok, auto: false, detail: res.detail });
     setResult(res);
     setSending(false);
@@ -268,7 +274,7 @@ export function NotifyDialog(props: {
           </div>
           {loadErr && <div className="banner err">โหลดข้อมูลเวรไม่ได้: {loadErr}</div>}
           {!report && !loadErr && <div className="muted">กำลังดึงข้อมูลล่าสุดของเวร…</div>}
-          {report && (view === "inbox" ? <AlertInboxPreview report={report} /> : <NotifyPreview report={report} format={format} />)}
+          {report && (view === "inbox" ? <AlertInboxPreview report={report} link={cfg.link} /> : <NotifyPreview report={report} format={format} link={cfg.link} />)}
           <p className="muted small">ข้อความมีเฉพาะตัวเลขรวมของเวร ไม่มีชื่อ, HN หรือข้อมูลระบุตัวผู้ป่วย</p>
           {demo && <div className="banner warn small">โหมดสาธิต: แสดงตัวอย่างข้อความเท่านั้น ไม่ส่งจริง (ข้อมูลจำลอง)</div>}
           {!demo && notReady && (
@@ -356,11 +362,13 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
   const sendPreview = async () => {
     if (!preview) return;
     setMsg(null);
-    const res = await sendNotify(draft, buildOutgoing(preview, draft.format), keys);
+    const res = await sendNotify(draft, buildOutgoing(preview, draft.format, draft.link), keys);
     record({ at: new Date().toISOString(), shift: reportHeadline(preview), ok: res.ok, auto: false, detail: res.detail });
     setMsg(res);
   };
 
+  // ลิงก์ของหน้าที่เปิดอยู่ (ไม่รวม session id และพารามิเตอร์อื่น) — ใช้เป็นค่าแนะนำ
+  const pageLink = /^https:/.test(window.location.protocol) ? window.location.origin + window.location.pathname : "";
   const keysDirty = draft.mode === "direct" && JSON.stringify(keys) !== JSON.stringify(getDirectKeys());
   const notReady = notifyReady(draft, keys);
   const setCh = (ch: Channel, on: boolean) => setDraft({ ...draft, channels: { ...draft.channels, [ch]: on } });
@@ -463,6 +471,31 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
         )}
 
         {draft.mode !== "off" && (
+          <div className="ntf-fields ntf-link">
+            <label className="wide">
+              <span>ลิงก์ปุ่ม "เปิดหน้ารายงาน ER" บนการ์ด (ว่าง = ไม่มีปุ่ม)</span>
+              <span className="ntf-link-row">
+                <input
+                  className="field"
+                  type="url"
+                  placeholder="https://er-report-<รหัสหน่วยบริการ>.kube.bmscloud.in.th"
+                  value={draft.link}
+                  onChange={(e) => setDraft({ ...draft, link: e.target.value })}
+                />
+                {pageLink && pageLink !== draft.link && (
+                  <button type="button" className="btn sm" onClick={() => setDraft({ ...draft, link: pageLink })}>ใช้ลิงก์ของหน้านี้</button>
+                )}
+              </span>
+            </label>
+            <p className="muted small">
+              {draft.link && !validLink(draft.link)
+                ? <span className="warn-text">ลิงก์ต้องขึ้นต้นด้วย https:// — จะไม่แสดงปุ่มจนกว่าจะแก้</span>
+                : "ปุ่มจะเปิดหน้ารายงานที่เวรที่ส่ง (เติม ?shift=… ให้อัตโนมัติ) — ผู้เปิดต้องเข้าระบบ HOSxP/BMS ตามปกติ"}
+            </p>
+          </div>
+        )}
+
+        {draft.mode !== "off" && (
           <div className="ntf-grid">
             <fieldset>
               <legend>รูปแบบข้อความ</legend>
@@ -534,11 +567,11 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
           </div>
           {previewErr && <div className="banner err small">{previewErr}</div>}
           {!preview && !previewErr && <div className="muted">กำลังโหลด…</div>}
-          {preview && <NotifyPreview report={preview} format={draft.format} />}
+          {preview && <NotifyPreview report={preview} format={draft.format} link={draft.link} />}
           {preview && draft.channels.alert && (
             <>
               <h4 className="ntf-sub">กล่องข้อความหมอพร้อม (MOPH Alert)</h4>
-              <AlertInboxPreview report={preview} />
+              <AlertInboxPreview report={preview} link={draft.link} />
             </>
           )}
           <div className="ntf-actions">

@@ -7,7 +7,7 @@ import { Staffing } from "./components/Staffing";
 import { SchemaCheck } from "./components/SchemaCheck";
 import { ShiftView } from "./components/ShiftView";
 import { NotifyDialog, NotifySettings, NotifyToast, useAutoNotify, useNotifyConfig } from "./components/Notify";
-import type { NotifyLogEntry } from "./lib/notify";
+import { shiftFromSearch, type NotifyLogEntry } from "./lib/notify";
 import { fmt } from "./components/charts";
 import { connectBms, connectDemo, explainError, type ErDataSource, type FetchResult } from "./lib/dataSource";
 import { PRESET_LABEL, presetRange, validRange, type Preset } from "./lib/dateRange";
@@ -193,8 +193,13 @@ function Report({ ds, onLogout }: { ds: ErDataSource; onLogout: () => void }) {
   const isRangeTab = RANGE_TABS.includes(tab);
 
   /* ---------- รายงานเวร ---------- */
-  const [shift, setShiftState] = useState<ShiftRef>(() => currentShift());
-  const [followNow, setFollowNow] = useState(true);
+  // เปิดจากปุ่มบนการ์ดแจ้งเตือน (?shift=2026-12-18.morning) → แสดงเวรนั้น
+  const [linkedShift] = useState<ShiftRef | null>(() => {
+    const ref = shiftFromSearch(window.location.search);
+    return ref && shiftStatus(ref) !== "future" ? ref : null;
+  });
+  const [shift, setShiftState] = useState<ShiftRef>(() => linkedShift ?? currentShift());
+  const [followNow, setFollowNow] = useState(() => !linkedShift || shiftStatus(linkedShift) === "active");
   const setShift = (s: ShiftRef) => {
     const now = currentShift();
     setFollowNow(s.date === now.date && s.shift === now.shift);
