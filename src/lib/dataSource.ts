@@ -99,11 +99,32 @@ export function nextDay(date: string): string {
   return isoLocal(new Date(y, m - 1, d + 1));
 }
 
+/** เปิดอยู่ในกรอบ (iframe) ที่ไม่ใช่โดเมนเดียวกัน เช่นหน้า artifact ของ claude.ai ซึ่งบล็อก fetch ไปโดเมนอื่น */
+export function inSandboxPreview(): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    if (/claude\.ai|claudeusercontent|anthropic/i.test(window.location.hostname)) return true;
+    if (window.self === window.top) return false;
+    try {
+      // อ่าน origin ของกรอบนอกไม่ได้ = ถูกฝังข้ามโดเมน
+      return window.top!.location.origin !== window.location.origin;
+    } catch {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+}
+
 /** แปลง error ของ BMS ให้เป็นข้อความภาษาไทยที่ผู้ใช้เข้าใจ */
 export function explainError(e: unknown): string {
   if (e instanceof BMSAuthError) return "เซสชันหมดอายุหรือไม่ถูกต้อง กรุณาเปิดรายงานใหม่จาก HOSxP เพื่อรับ BMS Session ID ใหม่";
   if (e instanceof BMSSessionError) return `ตรวจสอบเซสชันไม่ผ่าน: ${e.message}`;
-  if (e instanceof BMSNetworkError) return `เชื่อมต่อเครือข่ายไม่สำเร็จ (${e.message}) — ตรวจสอบอินเทอร์เน็ตหรือ tunnel ของโรงพยาบาล`;
+  if (e instanceof BMSNetworkError) {
+    if (inSandboxPreview())
+      return `เชื่อมต่อ HOSxP ไม่ได้ (${e.message}) — หน้านี้เปิดอยู่ในกรอบตัวอย่าง (เช่น claude.ai) ซึ่งบล็อกการเชื่อมต่อออกไปยัง hosxp.net และ tunnel ของโรงพยาบาล ใช้ได้เฉพาะโหมดสาธิต (?demo=1) — หากต้องการเชื่อมข้อมูลจริง ให้เปิดแอปที่ติดตั้งผ่าน BMS Developer Portal หรือเครื่องในโรงพยาบาลพร้อม ?bms-session-id=...`;
+    return `เชื่อมต่อเครือข่ายไม่สำเร็จ (${e.message}) — ตรวจสอบว่าเครื่องนี้เปิด https://hosxp.net ได้, ไฟร์วอลล์/พร็อกซีของโรงพยาบาลไม่บล็อก, และ tunnel ของ HOSxP ยังทำงานอยู่ จากนั้นเปิดรายงานใหม่จาก HOSxP เพื่อรับ Session ID ใหม่`;
+  }
   if (e instanceof Error) return e.message;
   return String(e);
 }
