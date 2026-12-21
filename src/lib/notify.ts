@@ -36,7 +36,13 @@ export const CHANNEL_LABEL: Record<Channel, string> = {
 };
 
 export type NotifyMode = "off" | "relay" | "direct";
-export type NotifyFormat = "flex" | "text";
+export type NotifyFormat = "flex" | "text" | "both";
+export const FORMATS: NotifyFormat[] = ["flex", "text", "both"];
+export const FORMAT_LABEL: Record<NotifyFormat, string> = {
+  flex: "การ์ดสี (Flex) อย่างเดียว",
+  text: "ข้อความธรรมดาอย่างเดียว",
+  both: "ทั้งการ์ดสีและข้อความ",
+};
 
 export interface NotifyConfig {
   mode: NotifyMode;
@@ -182,7 +188,7 @@ export function decodeNotifyCfg(v: string, url = "", token = "", link = ""): Not
   const ch = p[0] === "1" ? "n" : (p[5] ?? "");
   return {
     mode: MODES.includes(p[1] as NotifyMode) ? (p[1] as NotifyMode) : "off",
-    format: p[2] === "text" ? "text" : "flex",
+    format: FORMATS.includes(p[2] as NotifyFormat) ? (p[2] as NotifyFormat) : "flex",
     auto: p[3] === "1",
     delayMin: Number.isInteger(delay) && delay >= 0 && delay <= 240 ? delay : DEFAULT_NOTIFY.delayMin,
     url,
@@ -508,7 +514,10 @@ export function flexMessage(r: ShiftReport, link: string | null = null): Flex {
 }
 
 export function buildMessages(r: ShiftReport, format: NotifyFormat, link: string | null = null): Flex[] {
-  return format === "flex" ? [flexMessage(r, link)] : [{ type: "text", text: textMessage(r, link) }];
+  const out: Flex[] = [];
+  if (format !== "text") out.push(flexMessage(r, link));
+  if (format !== "flex") out.push({ type: "text", text: textMessage(r, link) });
+  return out;
 }
 
 /* ---------------- MOPH Alert (หมอพร้อม) ---------------- */

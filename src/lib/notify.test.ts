@@ -97,6 +97,20 @@ describe("messages", () => {
 });
 
 
+describe("message format choice", () => {
+  it("flex = การ์ดอย่างเดียว, text = ข้อความอย่างเดียว, both = การ์ดแล้วตามด้วยข้อความ", () => {
+    expect(buildOutgoing(report, "flex").messages.map((m) => m.type)).toEqual(["flex"]);
+    expect(buildOutgoing(report, "text").messages.map((m) => m.type)).toEqual(["text"]);
+    expect(buildOutgoing(report, "both").messages.map((m) => m.type)).toEqual(["flex", "text"]);
+  });
+  it("จำรูปแบบที่เลือกไว้ใน sys_var ได้ทั้ง 3 แบบ ค่าแปลกกลับเป็นการ์ด", () => {
+    for (const f of ["flex", "text", "both"] as const) {
+      expect(decodeNotifyCfg(encodeNotifyCfg({ ...DEFAULT_NOTIFY, mode: "relay", format: f })).format).toBe(f);
+    }
+    expect(decodeNotifyCfg("2|relay|xml|0|15|n").format).toBe("flex");
+  });
+});
+
 describe("config encoding", () => {
   it("round-trips with channels", () => {
     const c: NotifyConfig = {

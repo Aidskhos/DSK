@@ -27,6 +27,8 @@ import {
   type DirectKeys,
   type NotifyConfig,
   type NotifyFormat,
+  FORMATS,
+  FORMAT_LABEL,
   type NotifyLogEntry,
   type NotifyMode,
   type SendAllResult,
@@ -103,20 +105,28 @@ export function useAutoNotify(ds: ErDataSource, cfg: NotifyConfig, onSent: (e: N
 
 /* ---------------- preview ---------------- */
 
+const SEG_LABEL: Record<NotifyFormat, string> = { flex: "การ์ดสี (Flex)", text: "ข้อความธรรมดา", both: "การ์ด + ข้อความ" };
+const FORMAT_HINT: Record<NotifyFormat, string> = {
+  flex: "ส่ง 1 ข้อความ: การ์ดสีสรุปเวร",
+  text: "ส่ง 1 ข้อความ: ข้อความธรรมดา (อ่านได้ทุกอุปกรณ์ รวม LINE บนคอมพิวเตอร์รุ่นเก่า)",
+  both: "ส่ง 2 ข้อความต่อกัน: การ์ดสี ตามด้วยข้อความธรรมดา",
+};
+
 const LV_CLASS: Record<string, string> = { "1": "l1", "2": "l2", "3": "l3", "4": "l4", "5": "l5", "?": "lu" };
 
 export function NotifyPreview({ report, format, link = "" }: { report: ShiftReport; format: NotifyFormat; link?: string }) {
   const url = shiftLink(link, report.ref);
-  if (format === "text") {
-    return (
-      <div className="lf-chat">
-        <div className="lf-bubble-text">{textMessage(report, url)}</div>
-      </div>
-    );
-  }
-  const lines = reportLines(report);
   return (
     <div className="lf-chat">
+      {format !== "text" && <FlexCardPreview report={report} url={url} />}
+      {format !== "flex" && <div className="lf-bubble-text">{textMessage(report, url)}</div>}
+    </div>
+  );
+}
+
+function FlexCardPreview({ report, url }: { report: ShiftReport; url: string | null }) {
+  const lines = reportLines(report);
+  return (
       <div className="lf-card">
         <div className="lf-head">
           <span className="lf-orb a" aria-hidden="true" />
@@ -167,7 +177,6 @@ export function NotifyPreview({ report, format, link = "" }: { report: ShiftRepo
           )}
         </div>
       </div>
-    </div>
   );
 }
 
@@ -266,8 +275,11 @@ export function NotifyDialog(props: {
         <div className="modal-body">
           {!notReady && <p className="small ntf-to">ส่งไป: <b>{channelSummary(cfg)}</b></p>}
           <div className="ntf-format" role="group" aria-label="รูปแบบข้อความ">
-            <button className="seg" aria-pressed={view === "line" && format === "flex"} onClick={() => (setView("line"), setFormat("flex"))}>การ์ดสี (Flex)</button>
-            <button className="seg" aria-pressed={view === "line" && format === "text"} onClick={() => (setView("line"), setFormat("text"))}>ข้อความธรรมดา</button>
+{FORMATS.map((f) => (
+              <button key={f} className="seg" aria-pressed={view === "line" && format === f} onClick={() => (setView("line"), setFormat(f))}>
+                {SEG_LABEL[f]}
+              </button>
+            ))}
             {cfg.channels.alert && (
               <button className="seg" aria-pressed={view === "inbox"} onClick={() => setView("inbox")}>กล่องข้อความหมอพร้อม</button>
             )}
@@ -499,14 +511,13 @@ export function NotifySettings({ ds, state }: { ds: ErDataSource; state: NotifyS
           <div className="ntf-grid">
             <fieldset>
               <legend>รูปแบบข้อความ</legend>
-              <label className="chk">
-                <input type="radio" name="ntf-fmt" checked={draft.format === "flex"} onChange={() => setDraft({ ...draft, format: "flex" })} />
-                การ์ดสี (Flex Message)
-              </label>
-              <label className="chk">
-                <input type="radio" name="ntf-fmt" checked={draft.format === "text"} onChange={() => setDraft({ ...draft, format: "text" })} />
-                ข้อความธรรมดา
-              </label>
+              {FORMATS.map((f) => (
+                <label key={f} className="chk">
+                  <input type="radio" name="ntf-fmt" checked={draft.format === f} onChange={() => setDraft({ ...draft, format: f })} />
+                  {FORMAT_LABEL[f]}
+                </label>
+              ))}
+              <small className="hint">{FORMAT_HINT[draft.format]}</small>
             </fieldset>
             <fieldset>
               <legend>ส่งอัตโนมัติเมื่อจบเวร</legend>
