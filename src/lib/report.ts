@@ -1,4 +1,5 @@
 import type { ErVisit } from "./types";
+import { targetFor, waitForDoctor, waitForTriage } from "./waitTime";
 
 const str = (v: unknown): string | null => {
   if (v === null || v === undefined) return null;
@@ -32,12 +33,38 @@ export function normTime(v: unknown): string | null {
   return `${m[1].padStart(2, "0")}:${m[2]}:${m[3] ?? "00"}`;
 }
 
+/**
+ * แปลงค่าเวลา/วันเวลาเป็นนาทีนับจาก 00:00 ของวันที่มารับบริการ
+ * - "08:15:00" → 495
+ * - "2026-12-18 08:15:00" / ISO → นับรวมวัน (ข้ามวันได้)
+ */
+export function toMinutes(v: unknown, vstdate: string): number | null {
+  const s = str(v);
+  if (!s) return null;
+  // วันเวลาเต็ม หรือมีแต่วันที่ (datetime ตรงเที่ยงคืนบางระบบส่งมาเป็นวันที่อย่างเดียว)
+  const dm = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})|$)/);
+  // ปีก่อน 1950 (เช่น 1899-12-30 ของ Delphi) = มีแต่เวลา → ใช้ส่วนเวลาด้านล่าง
+  const y = dm ? (Number(dm[1]) > 2400 ? Number(dm[1]) - 543 : Number(dm[1])) : 0;
+  if (dm && y >= 1950) {
+    const day = Date.UTC(y, Number(dm[2]) - 1, Number(dm[3]));
+    const base = Date.parse(`${vstdate}T00:00:00Z`);
+    if (!Number.isFinite(base)) return null;
+    return Math.round((day - base) / 60000) + Number(dm[4] ?? 0) * 60 + Number(dm[5] ?? 0);
+  }
+  const t = normTime(s);
+  if (!t) return null;
+  return Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+}
+
 export function normalizeRow(r: Record<string, unknown>): ErVisit {
+  const vstdate = normDate(r.vstdate);
+  const vsttime = normTime(r.vsttime);
+  const fallbackArrive = vsttime ? Number(vsttime.slice(0, 2)) * 60 + Number(vsttime.slice(3, 5)) : null;
   return {
     vn: str(r.vn) ?? "",
     hn: str(r.hn) ?? "",
-    vstdate: normDate(r.vstdate),
-    vsttime: normTime(r.vsttime),
+    vstdate,
+    vsttime,
     fname: str(r.fname),
     lname: str(r.lname),
     sex: str(r.sex),
@@ -55,6 +82,13 @@ export function normalizeRow(r: Record<string, unknown>): ErVisit {
     pdx_name: str(r.pdx_name),
     an: str(r.an),
     refer_out: num(r.refer_out) === 1 ? 1 : 0,
+    refer_hospcode: str(r.refer_hospcode),
+    refer_hosp_name: str(r.refer_hosp_name),
+    refer_reason: str(r.refer_reason),
+    refer_time: normTime(r.refer_time),
+    refer_in: num(r.refer_in) === 1 ? 1 : 0,
+    referin_hosp_name: str(r.referin_hosp_name),
+    ...visitMinutes(toMinutes(r.arrive_time, vstdate) ?? fallbackArrive, toMinutes(r.triage_time, vstdate), toMinutes(r.doctor_time, vstdate)),
   };
 }
 
@@ -86,10 +120,10 @@ export function shiftOf(t: string | null): Shift | null {
 export const TRIAGE_LEVELS = ["1", "2", "3", "4", "5"] as const;
 export const TRIAGE_DEFAULT_NAME: Record<string, string> = {
   "1": "Resuscitation (วิกฤต)",
-  "2": "Emergent (ฉุกเฉินเร่งด่วน)",
+  "2": "Emergency (ฉุกเฉิน)",
   "3": "Urgent (เร่งด่วน)",
-  "4": "Less urgent (ไม่รุนแรง)",
-  "5": "Non-urgent (ทั่วไป)",
+  "4": "Semi-urgent (เร่งด่วนน้อย)",
+  "5": "Non-urgent (ไม่ฉุกเฉิน)",
 };
 
 /* ---------------- สรุปรายงาน ---------------- */
@@ -259,6 +293,7 @@ export function toCsv(rows: ErVisit[]): string {
   const head = [
     "VN", "HN", "วันที่", "เวลา", "ชื่อ", "นามสกุล", "เพศ", "อายุ(ปี)", "ระดับคัดกรอง",
     "ประเภทฉุกเฉิน", "สิทธิ", "Dx หลัก", "ชื่อโรค", "การจำหน่าย", "Admit(AN)", "ส่งต่อ",
+    "รอคัดกรอง(นาที)", "รอพบแพทย์(นาที)", "เกณฑ์(นาที)", "ตามเกณฑ์",
   ];
   const esc = (v: unknown) => {
     const s = v === null || v === undefined ? "" : String(v);
@@ -269,7 +304,25 @@ export function toCsv(rows: ErVisit[]): string {
       r.vn, r.hn, r.vstdate, r.vsttime, r.fname, r.lname, sexLabel(r.sex), r.age_y,
       r.triage_name ?? r.triage_level, r.emergency_type_name, r.pttype_name ?? r.pttype,
       r.pdx, r.pdx_name, r.dch_type_name, r.an, r.refer_out ? "ใช่" : "",
+      ...waitCsv(r),
     ].map(esc).join(","),
   );
   return "\uFEFF" + [head.join(","), ...lines].join("\r\n");
+}
+
+function waitCsv(r: ErVisit): unknown[] {
+  const doc = waitForDoctor(r);
+  const target = targetFor(r);
+  return [waitForTriage(r), doc, target, doc === null || target === null ? "" : doc <= target ? "ใช่" : "เกิน"];
+}
+
+/**
+ * ทำให้เวลามาถึง/คัดกรอง/พบแพทย์เรียงต่อกัน: ค่าที่มีแต่เวลาและน้อยกว่าเวลาก่อนหน้ามาก
+ * แปลว่าข้ามเที่ยงคืน (เช่น มาถึง 23:58 คัดกรอง 00:03) → บวก 1 วัน
+ */
+function visitMinutes(arrive: number | null, triage: number | null, doctor: number | null) {
+  const after = (prev: number | null, t: number | null) =>
+    prev !== null && t !== null && t < 1440 && t < prev - 60 ? t + 1440 : t;
+  const triage2 = after(arrive, triage);
+  return { arrive_min: arrive, triage_min: triage2, doctor_min: after(triage2 ?? arrive, doctor) };
 }

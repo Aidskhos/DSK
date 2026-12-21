@@ -5,7 +5,7 @@ import type { SchemaMap } from "./types";
 const set = (...c: string[]) => new Set(c);
 
 const FULL: SchemaMap = {
-  er_regist: set("vn", "er_emergency_type", "er_emergency_level_id", "er_pt_type", "er_dch_type"),
+  er_regist: set("vn", "er_emergency_type", "er_emergency_level_id", "er_pt_type", "er_dch_type", "enter_er_time", "triage_time", "doctor_time"),
   ovst: set("vn", "hn", "vstdate", "vsttime", "an", "pttype"),
   patient: set("hn", "fname", "lname", "sex"),
   vn_stat: set("vn", "age_y", "pdx"),
@@ -15,7 +15,10 @@ const FULL: SchemaMap = {
   er_pt_type: set("er_pt_type", "name"),
   er_dch_type: set("er_dch_type", "name"),
   icd101: set("code", "name"),
-  referout: set("vn"),
+  referout: set("vn", "refer_hospcode", "rfrcs", "refer_time"),
+  referin: set("vn", "refer_hospcode"),
+  hospcode: set("hospcode", "name"),
+  rfrcs: set("rfrcs", "name"),
 };
 
 describe("buildErVisitSql", () => {
@@ -27,6 +30,9 @@ describe("buildErVisitSql", () => {
     expect(sql).toContain("el.er_emergency_level_name AS triage_name");
     expect(sql).toContain("LEFT JOIN icd101 i ON i.code = v.pdx");
     expect(sql).toContain("EXISTS (SELECT 1 FROM referout r WHERE r.vn = o.vn)");
+    expect(sql).toContain("(SELECT MAX(h.name) FROM referout r JOIN hospcode h ON h.hospcode = r.refer_hospcode WHERE r.vn = o.vn) AS refer_hosp_name");
+    expect(sql).toContain("(SELECT MAX(rc.name) FROM referout r JOIN rfrcs rc ON rc.rfrcs = r.rfrcs WHERE r.vn = o.vn) AS refer_reason");
+    expect(sql).toContain("EXISTS (SELECT 1 FROM referin ri WHERE ri.vn = o.vn) THEN 1 ELSE 0 END AS refer_in");
     expect(sql).toContain("WHERE o.vstdate BETWEEN :d1 AND :d2");
     expect(sql).toMatch(/LIMIT 2000 OFFSET 4000$/);
     // ไม่ใช้ฟังก์ชันเฉพาะ dialect

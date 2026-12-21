@@ -1,8 +1,16 @@
 import type { ErSummary } from "../lib/report";
 import { thaiDate } from "../lib/report";
+import type { TimeKind } from "../lib/erQuery";
+import type { ErVisit } from "../lib/types";
 import { AgeSexBars, ChartCard, fmt, HBars, pct, useTheme, VBars } from "./charts";
+import { WaitTimes } from "./WaitTimes";
 
-export function Overview({ s }: { s: ErSummary }) {
+export function Overview({ s, visits, timeColumns, onConfigureTime }: {
+  s: ErSummary;
+  visits: ErVisit[];
+  timeColumns: Record<TimeKind, string | null>;
+  onConfigureTime?: () => void;
+}) {
   const th = useTheme();
   const knownTriage = s.triage.reduce((a, t) => a + t.count, 0);
   const longRange = s.daily.length > 45;
@@ -10,7 +18,7 @@ export function Overview({ s }: { s: ErSummary }) {
   return (
     <>
       <div className="grid kpis">
-        <Kpi label="ผู้ป่วย ER ทั้งหมด" value={fmt(s.total)} foot={`${fmt(s.uniquePatients)} คน (HN ไม่ซ้ำ)`} />
+        <Kpi hero label="ผู้ป่วย ER ทั้งหมด" value={fmt(s.total)} foot={`${fmt(s.uniquePatients)} คน (HN ไม่ซ้ำ)`} />
         <Kpi label="เฉลี่ยต่อวัน" value={s.avgPerDay.toFixed(1)} foot={`${fmt(s.days)} วัน`} />
         <Kpi label="Admit" value={fmt(s.admitted)} foot={`${pct(s.admitted, s.total)} ของผู้ป่วย ER`} />
         <Kpi label="ส่งต่อ (Refer out)" value={fmt(s.referred)} foot={`${pct(s.referred, s.total)} ของผู้ป่วย ER`} />
@@ -41,6 +49,15 @@ export function Overview({ s }: { s: ErSummary }) {
           ))}
         </div>
       </section>
+
+      <div style={{ marginBottom: 12 }}>
+        <WaitTimes
+          rows={visits}
+          doctorColumn={timeColumns.doctor}
+          triageColumn={timeColumns.triage}
+          onConfigure={onConfigureTime}
+        />
+      </div>
 
       <div className="grid cols-2" style={{ marginBottom: 12 }}>
         <ChartCard
@@ -128,9 +145,9 @@ export function Overview({ s }: { s: ErSummary }) {
   );
 }
 
-function Kpi(p: { label: string; value: string; foot?: string }) {
+function Kpi(p: { label: string; value: string; foot?: string; hero?: boolean }) {
   return (
-    <div className="card kpi">
+    <div className={`card kpi ${p.hero ? "hero brand" : ""}`}>
       <div className="label">{p.label}</div>
       <div className="value">{p.value}</div>
       {p.foot && <div className="foot">{p.foot}</div>}
